@@ -25,7 +25,7 @@ const state = {
   tileRepeat: 1 as 1 | 2 | 3,
   archetype: 'all' as TextureArchetype | 'all',
   palette: 'auto' as PalettePreset | 'auto',
-  batchCount: 12,
+  batchCount: 15,
   items: [] as GeneratedItem[],
   selectedIndex: -1,
   inspectorView: 'tiled' as InspectorView,

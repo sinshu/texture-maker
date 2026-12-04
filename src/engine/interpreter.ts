@@ -34,6 +34,17 @@ import type {
   TextureOp,
   TextureProgram,
 } from './ops.ts';
+import {
+  execArmoredDoor,
+  execBaseCircuitWall,
+  execBaseCobble,
+  execBaseLavaRock,
+  execBulletHoles,
+  execChainFence,
+  execStencilMark,
+  execVerticalRibs,
+  execWallSwitch,
+} from './ops_extended.ts';
 import { quantizeRgb, sampleRamp } from './palette.ts';
 import { SeededRng } from './rng.ts';
 import { Surface } from './surface.ts';
@@ -1715,6 +1726,15 @@ export function executeOp(surface: Surface, op: TextureOp): void {
     case 'base_flesh':
       execBaseFlesh(surface, op);
       break;
+    case 'base_lava_rock':
+      execBaseLavaRock(surface, op);
+      break;
+    case 'base_cobble':
+      execBaseCobble(surface, op);
+      break;
+    case 'base_circuit_wall':
+      execBaseCircuitWall(surface, op);
+      break;
     case 'trim_band':
       execTrimBand(surface, op);
       break;
@@ -1744,6 +1764,24 @@ export function executeOp(surface: Surface, op: TextureOp): void {
       break;
     case 'rivet_line':
       execRivetLine(surface, op);
+      break;
+    case 'armored_door':
+      execArmoredDoor(surface, op);
+      break;
+    case 'wall_switch':
+      execWallSwitch(surface, op);
+      break;
+    case 'vertical_ribs':
+      execVerticalRibs(surface, op);
+      break;
+    case 'chain_fence':
+      execChainFence(surface, op);
+      break;
+    case 'stencil_mark':
+      execStencilMark(surface, op);
+      break;
+    case 'bullet_holes':
+      execBulletHoles(surface, op);
       break;
     case 'surface_grain':
       execSurfaceGrain(surface, op);

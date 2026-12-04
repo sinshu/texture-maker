@@ -1,3 +1,12 @@
+import {
+  composeBlastDoor,
+  composeCatacombCobble,
+  composeControlSwitch,
+  composeFortifiedPillar,
+  composeServerMainframe,
+  composeVolcanicHell,
+  MILITARY_STENCILS,
+} from './archetypes_extended.ts';
 import type {
   OpBakeLighting,
   OpQuantizePalette,
@@ -18,6 +27,12 @@ export const ALL_ARCHETYPES: readonly TextureArchetype[] = [
   'rust_catwalk',
   'wood_crypt',
   'nukage_sewer',
+  'blast_door',
+  'server_mainframe',
+  'volcanic_hell',
+  'catacomb_cobble',
+  'control_switch',
+  'fortified_pillar',
 ] as const;
 
 export interface ComposeOptions {
@@ -38,6 +53,12 @@ const ARCHETYPE_PREFIX: Record<TextureArchetype, readonly string[]> = {
   rust_catwalk: ['RST', 'MET', 'FLT', 'PLT'],
   wood_crypt: ['WOD', 'WMT', 'CRP', 'DRK'],
   nukage_sewer: ['NUK', 'SLD', 'SWR', 'TOX'],
+  blast_door: ['DOR', 'BIG', 'AIR', 'BLK'],
+  server_mainframe: ['CPU', 'SRV', 'TEK', 'CMP'],
+  volcanic_hell: ['LAV', 'HOT', 'MAG', 'RCK'],
+  catacomb_cobble: ['CBL', 'CAT', 'ASH', 'STN'],
+  control_switch: ['SW1', 'SW2', 'CTL', 'BTN'],
+  fortified_pillar: ['SUP', 'PIL', 'STR', 'COL'],
 };
 
 function makeWadName(rng: SeededRng, archetype: TextureArchetype, tag: string): string {
@@ -346,6 +367,25 @@ function composeBrickFortress(
     });
   }
 
+  if (rng.chance(0.24)) {
+    ops.push({
+      op: 'chain_fence',
+      positions: rng.pick([[0.15, 0.85], [0.2, 0.8]]),
+      linkHeightPx: rng.int(7, 9),
+      ramp: 'metal_rust',
+      seed: rng.nextSeed(),
+    });
+    parts.push('iron chains');
+  } else if (rng.chance(0.28)) {
+    ops.push({
+      op: 'bullet_holes',
+      count: rng.int(3, 8),
+      maxRadiusPx: 2.1,
+      seed: rng.nextSeed(),
+    });
+    parts.push('bullet scars');
+  }
+
   ops.push(finalPhotoGrain(rng, w, h, 0.16));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
@@ -572,6 +612,28 @@ function composeTechBase(
     emissive: false,
     seed: rng.nextSeed(),
   });
+  if (rng.chance(0.42)) {
+    const code = rng.pick(MILITARY_STENCILS);
+    ops.push({
+      op: 'stencil_mark',
+      cx: rng.pick([0.24, 0.5, 0.76]),
+      cy: tall ? rng.pick([0.16, 0.84]) : 0.84,
+      text: code,
+      ramp: rng.pick(['stone_warm', 'hazard_yellow', 'metal_steel']),
+      scale: 1,
+      wear: rng.float(0.35, 0.65),
+      seed: rng.nextSeed(),
+    });
+    parts.push(`code ${code}`);
+  }
+  if (rng.chance(0.3)) {
+    ops.push({
+      op: 'bullet_holes',
+      count: rng.int(3, 7),
+      maxRadiusPx: 1.9,
+      seed: rng.nextSeed(),
+    });
+  }
   ops.push(finalPhotoGrain(rng, w, h, 0.14));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
@@ -1140,6 +1202,29 @@ function composeBunkerConcrete(
     emissive: false,
     seed: rng.nextSeed(),
   });
+  if (rng.chance(0.48)) {
+    const code = rng.pick(MILITARY_STENCILS);
+    ops.push({
+      op: 'stencil_mark',
+      cx: 0.5,
+      cy: tall ? 0.72 : 0.72,
+      text: code,
+      ramp: rng.pick(['stone_warm', 'hazard_yellow']),
+      scale: 1,
+      wear: 0.5,
+      seed: rng.nextSeed(),
+    });
+    parts.push(`stencil ${code}`);
+  }
+  if (rng.chance(0.45)) {
+    ops.push({
+      op: 'bullet_holes',
+      count: rng.int(4, 10),
+      maxRadiusPx: 2.3,
+      seed: rng.nextSeed(),
+    });
+    parts.push('bullet holes');
+  }
   ops.push(finalPhotoGrain(rng, w, h, 0.16));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
@@ -1544,17 +1629,24 @@ export function composeProgram(options: ComposeOptions): TextureProgram {
   const archetype =
     options.archetype ??
     rng.weightedPick([
-      { item: 'brick_fortress' as TextureArchetype, weight: 19 },
-      { item: 'tech_base' as TextureArchetype, weight: 19 },
-      { item: 'gothic_marble' as TextureArchetype, weight: 13 },
-      { item: 'industrial_pipe' as TextureArchetype, weight: 13 },
-      { item: 'bunker_concrete' as TextureArchetype, weight: 10 },
-      { item: 'nukage_sewer' as TextureArchetype, weight: 9 },
-      { item: 'wood_crypt' as TextureArchetype, weight: 7 },
-      { item: 'rust_catwalk' as TextureArchetype, weight: 6 },
-      { item: 'hell_flesh' as TextureArchetype, weight: 6 },
+      { item: 'brick_fortress' as TextureArchetype, weight: 12 },
+      { item: 'tech_base' as TextureArchetype, weight: 12 },
+      { item: 'blast_door' as TextureArchetype, weight: 9 },
+      { item: 'server_mainframe' as TextureArchetype, weight: 9 },
+      { item: 'control_switch' as TextureArchetype, weight: 8 },
+      { item: 'fortified_pillar' as TextureArchetype, weight: 8 },
+      { item: 'gothic_marble' as TextureArchetype, weight: 8 },
+      { item: 'catacomb_cobble' as TextureArchetype, weight: 8 },
+      { item: 'industrial_pipe' as TextureArchetype, weight: 8 },
+      { item: 'bunker_concrete' as TextureArchetype, weight: 7 },
+      { item: 'nukage_sewer' as TextureArchetype, weight: 6 },
+      { item: 'wood_crypt' as TextureArchetype, weight: 5 },
+      { item: 'rust_catwalk' as TextureArchetype, weight: 5 },
+      { item: 'hell_flesh' as TextureArchetype, weight: 5 },
+      { item: 'volcanic_hell' as TextureArchetype, weight: 6 },
     ]);
 
+  const helpers = { defaultLighting, defaultQuantize, finalPhotoGrain };
   let built: { ops: TextureOp[]; tag: string; summary: string };
   switch (archetype) {
     case 'brick_fortress':
@@ -1583,6 +1675,24 @@ export function composeProgram(options: ComposeOptions): TextureProgram {
       break;
     case 'nukage_sewer':
       built = composeNukageSewer(rng, width, height, options.palette);
+      break;
+    case 'blast_door':
+      built = composeBlastDoor(rng, width, height, options.palette, helpers);
+      break;
+    case 'server_mainframe':
+      built = composeServerMainframe(rng, width, height, options.palette, helpers);
+      break;
+    case 'volcanic_hell':
+      built = composeVolcanicHell(rng, width, height, options.palette, helpers);
+      break;
+    case 'catacomb_cobble':
+      built = composeCatacombCobble(rng, width, height, options.palette, helpers);
+      break;
+    case 'control_switch':
+      built = composeControlSwitch(rng, width, height, options.palette, helpers);
+      break;
+    case 'fortified_pillar':
+      built = composeFortifiedPillar(rng, width, height, options.palette, helpers);
       break;
   }
 

@@ -8,9 +8,9 @@ DOS Doom (1993) 風のシームレスなプロシージャル・テクスチャ�
 
 ## 主な特徴
 
-- **命令列ベースの完全プロシージャル合成**: 25種類の命令（`base_brick`, `base_tech_panels`, `base_ashlar`, `recessed_window`, `computer_console`, `pipe_run`, `vent_grate`, `emblem_relief`, `cracks`, `grime_drips`, `bake_lighting`, `quantize_palette` など）からなるシリアライズ可能な `TextureProgram` を自動生成・実行
+- **命令列ベースの完全プロシージャル合成**: 34 種類の命令（`base_brick`, `base_tech_panels`, `base_ashlar`, `base_cobble`, `base_lava_rock`, `base_circuit_wall`, `recessed_window`, `armored_door`, `wall_switch`, `vertical_ribs`, `chain_fence`, `stencil_mark`, `bullet_holes`, `computer_console`, `pipe_run`, `vent_grate`, `emblem_relief`, `cracks`, `grime_drips`, `bake_lighting`, `quantize_palette` など）からなるシリアライズ可能な `TextureProgram` を自動生成・実行
 - **厳密なシームレス（タイリング）対応**: 全ノイズ関数（周期的 Value / FBM / Ridged / Worley）および全描画プリミティブ・法線計算・ブルームをトーラス空間でラップ処理
-- **9種類の DOS Doom アーキタイプ**: レンガ城塞（格子窓付き）、UAC テックベース（CRTコンソール・ハザード帯）、緑大理石ゴシック神殿、工業配管、バンカーコンクリート、放射能下水道（発光ヌケージ）、木造地下室、錆びた縞鋼板、地獄の肉壁
+- **15 種類の DOS Doom アーキタイプ**: レンガ城塞、UAC テックベース、重装甲ブラストドア、電子基板サーバーラック、壁埋め込みスイッチ盤、要塞サポート柱、緑大理石ゴシック神殿、玉石カタコンベ、工業配管、バンカーコンクリート、放射能下水道、木造地下室、錆びた縞鋼板、地獄の筋繊維肉壁、溶岩亀裂岩
 - **ハイトマップ駆動のライティング & 256色パレット量子化**: 高さマップからの指向性ライティング・溝AO・スペキュラ・エミッシブブルームに加え、Doom PLAYPAL 互換 256色パレットへ Bayer 4×4 ディザリング量子化
 - **柔軟なサイズ指定**: `64×128`, `64×64`, `128×128`, `Mixed`, および任意の `Custom (W×H)` に対応
 

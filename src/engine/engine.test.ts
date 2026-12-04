@@ -74,11 +74,11 @@ describe('Procedural TextureProgram engine', () => {
   });
 
   it('generates diverse batches deterministically when batchSeed is provided', () => {
-    const batch1 = composeBatch(9, { sizeMode: 'mixed', batchSeed: 777 });
-    const batch2 = composeBatch(9, { sizeMode: 'mixed', batchSeed: 777 });
+    const batch1 = composeBatch(ALL_ARCHETYPES.length, { sizeMode: 'mixed', batchSeed: 777 });
+    const batch2 = composeBatch(ALL_ARCHETYPES.length, { sizeMode: 'mixed', batchSeed: 777 });
 
     expect(JSON.stringify(batch1)).toBe(JSON.stringify(batch2));
-    // All 9 distinct archetypes should appear in a 9-item batch
+    // All distinct archetypes should appear in a full-size batch
     const uniqueArchetypes = new Set(batch1.map((p) => p.archetype));
     expect(uniqueArchetypes.size).toBe(ALL_ARCHETYPES.length);
   });

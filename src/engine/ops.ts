@@ -99,6 +99,38 @@ export interface OpBaseFlesh {
   seed: number;
 }
 
+export interface OpBaseLavaRock {
+  op: 'base_lava_rock';
+  rockRamp: MaterialRampId;
+  magmaRamp: MaterialRampId;
+  cellsX: number;
+  cellsY: number;
+  fissureWidth: number;
+  glowIntensity: number;
+  seed: number;
+}
+
+export interface OpBaseCobble {
+  op: 'base_cobble';
+  ramp: MaterialRampId;
+  mortarRamp: MaterialRampId;
+  cellsX: number;
+  cellsY: number;
+  mortarWidth: number;
+  colorJitter: number;
+  roughness: number;
+  seed: number;
+}
+
+export interface OpBaseCircuitWall {
+  op: 'base_circuit_wall';
+  boardRamp: MaterialRampId;
+  traceRamp: MaterialRampId;
+  ledRamp: MaterialRampId;
+  density: number;
+  seed: number;
+}
+
 export interface OpTrimBand {
   op: 'trim_band';
   orientation: 'horizontal' | 'vertical';
@@ -225,6 +257,65 @@ export interface OpRivetLine {
   seed: number;
 }
 
+export interface OpArmoredDoor {
+  op: 'armored_door';
+  doorRamp: MaterialRampId;
+  trimRamp: MaterialRampId;
+  accentRamp: MaterialRampId;
+  split: 'vertical' | 'horizontal';
+  style: 'bulkhead' | 'chevron_lock' | 'ribbed_gate';
+  seed: number;
+}
+
+export interface OpWallSwitch {
+  op: 'wall_switch';
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  housingRamp: MaterialRampId;
+  style: 'lever' | 'push_button' | 'keycard' | 'demon_eye';
+  indicatorRamp: MaterialRampId;
+  active: boolean;
+  seed: number;
+}
+
+export interface OpVerticalRibs {
+  op: 'vertical_ribs';
+  count: number;
+  widthPx: number;
+  ramp: MaterialRampId;
+  style: 'fluted_stone' | 'i_beam' | 'bolted_strut';
+  offset: number;
+  seed: number;
+}
+
+export interface OpChainFence {
+  op: 'chain_fence';
+  positions: number[];
+  linkHeightPx: number;
+  ramp: MaterialRampId;
+  seed: number;
+}
+
+export interface OpStencilMark {
+  op: 'stencil_mark';
+  cx: number;
+  cy: number;
+  text: string;
+  ramp: MaterialRampId;
+  scale: number;
+  wear: number;
+  seed: number;
+}
+
+export interface OpBulletHoles {
+  op: 'bullet_holes';
+  count: number;
+  maxRadiusPx: number;
+  seed: number;
+}
+
 export interface OpSurfaceGrain {
   op: 'surface_grain';
   colorStrength: number;
@@ -302,6 +393,9 @@ export type TextureOp =
   | OpBaseConcrete
   | OpBaseHexPlate
   | OpBaseFlesh
+  | OpBaseLavaRock
+  | OpBaseCobble
+  | OpBaseCircuitWall
   | OpTrimBand
   | OpRecessedWindow
   | OpVentGrate
@@ -312,6 +406,12 @@ export type TextureOp =
   | OpEmblemRelief
   | OpCableDroop
   | OpRivetLine
+  | OpArmoredDoor
+  | OpWallSwitch
+  | OpVerticalRibs
+  | OpChainFence
+  | OpStencilMark
+  | OpBulletHoles
   | OpSurfaceGrain
   | OpCracks
   | OpGrimeDrips
@@ -329,7 +429,13 @@ export type TextureArchetype =
   | 'bunker_concrete'
   | 'rust_catwalk'
   | 'wood_crypt'
-  | 'nukage_sewer';
+  | 'nukage_sewer'
+  | 'blast_door'
+  | 'server_mainframe'
+  | 'volcanic_hell'
+  | 'catacomb_cobble'
+  | 'control_switch'
+  | 'fortified_pillar';
 
 export interface TextureProgram {
   version: 1;
