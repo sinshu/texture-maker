@@ -61,6 +61,13 @@ function modFloat(a: number, n: number): number {
   return ((a % n) + n) % n;
 }
 
+/** Deterministic per-pixel fine grit in [-0.5, 0.5], wrapped cleanly at surface size. */
+function fineGrit(x: number, y: number, w: number, h: number, seed: number): number {
+  const wx = ((x % w) + w) % w;
+  const wy = ((y % h) + h) % h;
+  return hash2i(wx, wy, seed) - 0.5;
+}
+
 /** Distance from point (px, py) to segment (x1,y1)-(x2,y2). */
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
@@ -72,7 +79,7 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
 }
 
 // ---------------------------------------------------------------------------
-// Base Substrate Operators
+// Base Substrate Operators (Photorealistic Gritty DOS Doom Treatment)
 // ---------------------------------------------------------------------------
 
 function execBaseBrick(s: Surface, op: OpBaseBrick): void {
@@ -83,8 +90,8 @@ function execBaseBrick(s: Surface, op: OpBaseBrick): void {
   const cols = Math.max(1, Math.round(op.cols));
   const rowH = h / rows;
   const colW = w / cols;
-  const halfMortar = Math.max(0.5, op.mortarPx * 0.5);
-  const bevel = Math.max(0.5, op.bevelPx);
+  const halfMortar = Math.max(0.45, op.mortarPx * 0.45);
+  const bevel = Math.max(0.6, Math.min(1.6, op.bevelPx));
 
   for (let y = 0; y < h; y++) {
     const v = y / h;
@@ -98,44 +105,61 @@ function execBaseBrick(s: Surface, op: OpBaseBrick): void {
       const colIdx = Math.floor(sx / colW) % cols;
       const lx = sx - colIdx * colW;
 
-      // Subtle chipping noise along edges (strictly periodic)
+      // Multi-scale realistic weathering: macro soot cloud + mid roughness + pixel sand grit
+      const macroWeather = periodicFbm(u, v, 2, Math.max(2, Math.round((2 * h) / w)), 3, 0.58, op.seed + 7);
       const chipNoise = periodicFbm(u, v, Math.max(4, cols * 2), Math.max(4, rows * 2), 3, 0.55, op.seed + 31);
-      const chip = (chipNoise - 0.5) * op.chipStrength * 2.2;
+      const chip = (chipNoise - 0.5) * op.chipStrength * 1.9;
 
       const distX = Math.min(lx, colW - lx) + chip;
       const distY = Math.min(ly, rowH - ly) + chip;
       const edgeDist = Math.min(distX, distY);
 
-      const grain = periodicFbm(u, v, Math.max(6, cols * 3), Math.max(6, rows * 3), 3, 0.6, op.seed + 71);
-      const micro = periodicValueNoise(u, v, Math.max(16, w >> 1), Math.max(16, h >> 1), op.seed + 113);
+      const grain = periodicFbm(u, v, Math.max(8, cols * 3), Math.max(8, rows * 3), 3, 0.62, op.seed + 71);
+      const grit = fineGrit(x, y, w, h, op.seed + 193);
 
       const i = y * w + x;
       if (edgeDist < halfMortar) {
-        const mt = clamp01(0.18 + grain * 0.25 + (micro - 0.5) * 0.12);
+        // Gritty dusty mortar rather than solid black cartoon outlines
+        const mt = clamp01(0.22 + grain * 0.22 + grit * 0.16 - (1 - macroWeather) * 0.08);
         const [mr, mg, mb] = sampleRamp(op.mortarRamp, mt);
         s.r[i] = mr;
         s.g[i] = mg;
         s.b[i] = mb;
-        s.h[i] = clamp01(0.14 + grain * 0.08);
-        s.rough[i] = 0.92;
+        s.h[i] = clamp01(0.28 + grain * 0.08 + grit * 0.04);
+        s.rough[i] = 0.96;
       } else {
         const brickHash = hash2i(colIdx, rowIdx, op.seed);
         const brickHash2 = hash2i(colIdx, rowIdx, op.seed + 409);
         const bevelT = clamp01((edgeDist - halfMortar) / bevel);
-        const bevelCurve = Math.sqrt(bevelT);
 
-        // Slight individual brick tilt & height variation
-        const tilt = ((brickHash2 - 0.5) * (lx / colW - 0.5) + (brickHash - 0.5) * (ly / rowH - 0.5)) * 0.12;
-        const baseT = 0.44 + (brickHash - 0.5) * op.colorJitter + (grain - 0.5) * 0.28 + (micro - 0.5) * 0.14;
-        const shadeT = clamp01(baseT * (0.8 + 0.2 * bevelCurve));
+        // Subtle weathering gradient across each individual brick
+        const tilt = ((brickHash2 - 0.5) * (lx / colW - 0.5) + (brickHash - 0.5) * (ly / rowH - 0.5)) * 0.14;
+        const pock = periodicValueNoise(u, v, Math.max(16, w >> 1), Math.max(16, h >> 1), op.seed + 257);
+        const pockDip = pock < 0.2 ? -0.1 : 0;
+
+        const baseT =
+          0.44 +
+          (brickHash - 0.5) * op.colorJitter +
+          (macroWeather - 0.5) * 0.26 +
+          (grain - 0.5) * 0.3 +
+          grit * 0.2 +
+          pockDip;
+        const shadeT = clamp01(baseT * (0.86 + 0.14 * bevelT));
         const [br, bg, bb] = sampleRamp(op.ramp, shadeT);
 
         s.r[i] = br;
         s.g[i] = bg;
         s.b[i] = bb;
-        const hVal = 0.45 + bevelCurve * 0.28 + (brickHash2 - 0.5) * op.heightJitter + tilt + (grain - 0.5) * 0.09;
+        const hVal =
+          0.48 +
+          bevelT * 0.16 +
+          (brickHash2 - 0.5) * op.heightJitter +
+          tilt +
+          (grain - 0.5) * 0.11 +
+          grit * 0.05 +
+          pockDip * 0.5;
         s.h[i] = clamp01(hVal);
-        s.rough[i] = clamp01(op.roughness + (micro - 0.5) * 0.15);
+        s.rough[i] = clamp01(Math.max(0.82, op.roughness + grit * 0.12));
       }
     }
   }
@@ -147,9 +171,8 @@ function execBaseAshlar(s: Surface, op: OpBaseAshlar): void {
   const rows = Math.max(2, Math.round(op.rows));
   const cols = Math.max(1, Math.round(op.cols));
   const rowH = h / rows;
-  const halfMortar = Math.max(0.6, op.mortarPx * 0.5);
+  const halfMortar = Math.max(0.5, op.mortarPx * 0.45);
 
-  // Build per-row variable block boundaries that sum cleanly to width w
   const rng = new SeededRng(op.seed);
   const rowEdges: number[][] = [];
   for (let r = 0; r < rows; r++) {
@@ -190,33 +213,43 @@ function execBaseAshlar(s: Surface, op: OpBaseAshlar): void {
       const lx = sx - blockStart;
       const bw = blockEnd - blockStart;
 
-      const wobble = (periodicFbm(u, v, Math.max(4, cols * 2), Math.max(4, rows * 2), 3, 0.55, op.seed + 19) - 0.5) * 1.4;
+      const wobble = (periodicFbm(u, v, Math.max(4, cols * 2), Math.max(4, rows * 2), 3, 0.55, op.seed + 19) - 0.5) * 1.2;
       const edgeDist = Math.min(lx, bw - lx, ly, rowH - ly) + wobble;
 
-      const fbm = periodicFbm(u, v, 4, Math.max(4, Math.round((4 * h) / w)), 4, 0.55, op.seed + 59);
-      const ridge = periodicRidgedFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.52, op.seed + 97);
-      const vein = Math.pow(ridge, 3.0) * op.veinStrength;
+      const macro = periodicFbm(u, v, 2, Math.max(2, Math.round((2 * h) / w)), 3, 0.55, op.seed + 29);
+      const fbm = periodicFbm(u, v, 4, Math.max(4, Math.round((4 * h) / w)), 4, 0.58, op.seed + 59);
+      const ridge = periodicRidgedFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.54, op.seed + 97);
+      const vein = Math.pow(ridge, 3.2) * op.veinStrength;
+      const grit = fineGrit(x, y, w, h, op.seed + 173);
 
       const i = y * w + x;
       if (edgeDist < halfMortar) {
-        const [mr, mg, mb] = sampleRamp(op.mortarRamp, clamp01(0.16 + fbm * 0.22));
+        const [mr, mg, mb] = sampleRamp(op.mortarRamp, clamp01(0.2 + fbm * 0.2 + grit * 0.14));
         s.r[i] = mr;
         s.g[i] = mg;
         s.b[i] = mb;
-        s.h[i] = clamp01(0.15 + fbm * 0.08);
-        s.rough[i] = 0.9;
+        s.h[i] = clamp01(0.28 + fbm * 0.06);
+        s.rough[i] = 0.94;
       } else {
         const bh = hash2i(colIdx, rowIdx, op.seed + 3);
-        const bevelT = clamp01((edgeDist - halfMortar) / 3.0);
+        const bevelT = clamp01((edgeDist - halfMortar) / 2.0);
         const shadeT = clamp01(
-          0.44 + (bh - 0.5) * op.colorJitter + (fbm - 0.5) * 0.25 + vein * 0.45 - (1 - bevelT) * 0.16,
+          0.44 +
+            (bh - 0.5) * op.colorJitter +
+            (macro - 0.5) * 0.24 +
+            (fbm - 0.5) * 0.26 +
+            vein * 0.34 +
+            grit * 0.18 -
+            (1 - bevelT) * 0.12,
         );
         const [sr, sg, sb] = sampleRamp(op.ramp, shadeT);
         s.r[i] = sr;
         s.g[i] = sg;
         s.b[i] = sb;
-        s.h[i] = clamp01(0.46 + Math.sqrt(bevelT) * 0.28 + (bh - 0.5) * 0.08 + (fbm - 0.5) * 0.08 - vein * 0.06);
-        s.rough[i] = clamp01(op.roughness - vein * 0.15);
+        s.h[i] = clamp01(
+          0.48 + bevelT * 0.16 + (bh - 0.5) * 0.06 + (fbm - 0.5) * 0.1 + grit * 0.045 - vein * 0.05,
+        );
+        s.rough[i] = clamp01(Math.max(0.68, op.roughness - vein * 0.1));
       }
     }
   }
@@ -269,9 +302,9 @@ function execBaseTechPanels(s: Surface, op: OpBaseTechPanels): void {
       y0: Math.round(y0),
       x1: Math.round(x1),
       y1: Math.round(y1),
-      tone: 0.48 + rng.float(-op.panelJitter, op.panelJitter),
-      useAccent: rng.chance(0.24),
-      heightBias: rng.float(-0.04, 0.06),
+      tone: 0.45 + rng.float(-op.panelJitter, op.panelJitter),
+      useAccent: rng.chance(0.22),
+      heightBias: rng.float(-0.03, 0.04),
     });
   };
 
@@ -281,18 +314,22 @@ function execBaseTechPanels(s: Surface, op: OpBaseTechPanels): void {
     }
   }
 
-  // Fill seam background first
-  const [seamR, seamG, seamB] = sampleRamp(op.ramp, 0.1);
-  for (let i = 0; i < s.size; i++) {
-    s.r[i] = seamR;
-    s.g[i] = seamG;
-    s.b[i] = seamB;
-    s.h[i] = 0.16;
-    s.rough[i] = 0.8;
+  // Fill realistic dark-steel seam trough (not pure black)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const g = fineGrit(x, y, w, h, op.seed + 5);
+      const [sr, sg, sb] = sampleRamp(op.ramp, clamp01(0.16 + g * 0.08));
+      s.r[i] = sr;
+      s.g[i] = sg;
+      s.b[i] = sb;
+      s.h[i] = 0.28;
+      s.rough[i] = 0.85;
+    }
   }
 
-  const seam = Math.max(1, Math.round(op.seamPx));
-  const bevel = Math.max(1, op.bevelPx);
+  const seam = Math.max(1, Math.min(2, Math.round(op.seamPx)));
+  const bevel = Math.max(1, Math.min(1.8, op.bevelPx));
 
   for (const p of panels) {
     const px = p.x0 + Math.floor(seam / 2);
@@ -312,24 +349,27 @@ function execBaseTechPanels(s: Surface, op: OpBaseTechPanels): void {
 
         const distEdge = Math.min(dx, dy, pw - 1 - dx, ph - 1 - dy);
         const bt = clamp01((distEdge + 0.5) / bevel);
-        // Subtle vertical brushed sheen
         const brush = periodicValueNoise(u, v, Math.max(12, w >> 1), Math.max(4, h >> 3), op.seed + 211);
-        const wear = periodicFbm(u, v, 4, Math.max(4, Math.round((4 * h) / w)), 3, 0.55, op.seed + 307);
-        // Edge wear brightens metallic edges slightly
-        const edgeWear = distEdge === 1 ? 0.08 : 0;
+        const wear = periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.58, op.seed + 307);
+        const grit = fineGrit(x, y, w, h, op.seed + 353);
 
-        const shadeT = clamp01(p.tone + (brush - 0.5) * 0.1 + (wear - 0.5) * 0.16 + edgeWear);
+        // Chipped paint along metallic panel rim (realistic edge wear)
+        const chippedEdge = distEdge <= 1 && wear > 0.52 ? 0.1 : 0;
+        const topRimCatch = dy === 0 ? 0.07 : dy === ph - 1 ? -0.08 : 0;
+
+        const shadeT = clamp01(
+          p.tone + (brush - 0.5) * 0.11 + (wear - 0.5) * 0.24 + grit * 0.14 + chippedEdge + topRimCatch,
+        );
         const [cr, cg, cb] = sampleRamp(ramp, shadeT);
-        const hVal = clamp01(0.42 + bt * 0.24 + p.heightBias + (wear - 0.5) * 0.04);
+        const hVal = clamp01(0.46 + bt * 0.14 + p.heightBias + (wear - 0.5) * 0.06 + grit * 0.03);
 
-        s.blendPixel(x, y, cr, cg, cb, 1, hVal, 'replace', clamp01(op.roughness + (wear - 0.5) * 0.2));
+        s.blendPixel(x, y, cr, cg, cb, 1, hVal, 'replace', clamp01(Math.max(0.55, op.roughness + (wear - 0.5) * 0.25)));
       }
     }
 
-    // Optional corner bolts on large-enough panels
     if (op.cornerBolts && pw >= 14 && ph >= 14) {
       const inset = Math.min(3, Math.floor(Math.min(pw, ph) / 4));
-      const [br, bg, bb] = sampleRamp(op.ramp, 0.72);
+      const [br, bg, bb] = sampleRamp(op.ramp, 0.64);
       const corners = [
         [px + inset, py + inset],
         [px + pw - 1 - inset, py + inset],
@@ -337,7 +377,7 @@ function execBaseTechPanels(s: Surface, op: OpBaseTechPanels): void {
         [px + pw - 1 - inset, py + ph - 1 - inset],
       ];
       for (const [cx, cy] of corners) {
-        s.drawRivet(cx, cy, 1.15, br, bg, bb, 0.14, 0.3);
+        s.drawRivet(cx, cy, 1.0, br, bg, bb, 0.08, 0.55);
       }
     }
   }
@@ -354,18 +394,18 @@ function execBaseCorrugated(s: Surface, op: OpBaseCorrugated): void {
       const u = x / w;
       const coord = op.orientation === 'vertical' ? u : v;
       const wave = 0.5 + 0.5 * Math.sin(coord * ribs * Math.PI * 2);
-      const ridge = Math.pow(wave, 0.85);
-      const grime = periodicFbm(u, v, 6, Math.max(6, Math.round((6 * h) / w)), 3, 0.55, op.seed + 11);
-      const micro = periodicValueNoise(u, v, Math.max(16, w >> 1), Math.max(16, h >> 1), op.seed + 43);
+      const ridge = Math.pow(wave, 0.9);
+      const grime = periodicFbm(u, v, 4, Math.max(4, Math.round((4 * h) / w)), 4, 0.58, op.seed + 11);
+      const grit = fineGrit(x, y, w, h, op.seed + 43);
 
-      const shadeT = clamp01(0.28 + ridge * 0.44 + (grime - 0.5) * 0.18 + (micro - 0.5) * 0.08);
+      const shadeT = clamp01(0.28 + ridge * 0.38 + (grime - 0.5) * 0.28 + grit * 0.15);
       const [cr, cg, cb] = sampleRamp(op.ramp, shadeT);
       const i = y * w + x;
       s.r[i] = cr;
       s.g[i] = cg;
       s.b[i] = cb;
-      s.h[i] = clamp01(0.28 + ridge * op.depth + (grime - 0.5) * 0.05);
-      s.rough[i] = clamp01(op.roughness + (1 - ridge) * 0.18);
+      s.h[i] = clamp01(0.36 + ridge * op.depth * 0.7 + (grime - 0.5) * 0.07 + grit * 0.03);
+      s.rough[i] = clamp01(Math.max(0.62, op.roughness + (1 - ridge) * 0.2));
     }
   }
 }
@@ -383,10 +423,9 @@ function execBaseWoodPlanks(s: Surface, op: OpBaseWoodPlanks): void {
     plankPhase.push(rng.float(0, 1));
   }
 
-  // Knot positions in normalized coords
   const knots: { u: number; v: number; rad: number }[] = [];
   for (let k = 0; k < op.knots; k++) {
-    knots.push({ u: rng.next(), v: rng.next(), rad: rng.float(0.03, 0.07) });
+    knots.push({ u: rng.next(), v: rng.next(), rad: rng.float(0.025, 0.06) });
   }
 
   for (let y = 0; y < h; y++) {
@@ -400,7 +439,6 @@ function execBaseWoodPlanks(s: Surface, op: OpBaseWoodPlanks): void {
       const pFrac = pPos - Math.floor(pPos);
       const seamDistPx = Math.min(pFrac, 1 - pFrac) * ((op.orientation === 'vertical' ? w : h) / planks);
 
-      // Elongated wood grain noise
       const gx = op.orientation === 'vertical' ? planks * 4 : 3;
       const gy = op.orientation === 'vertical' ? 3 : planks * 4;
       const grainBase = periodicFbm(
@@ -409,12 +447,20 @@ function execBaseWoodPlanks(s: Surface, op: OpBaseWoodPlanks): void {
         gx,
         gy,
         4,
-        0.58,
+        0.6,
         op.seed + 77,
       );
-      const ring = 0.5 + 0.5 * Math.sin((grainBase * 10 + along * 2) * Math.PI);
+      const streak = periodicValueNoise(
+        u,
+        v,
+        op.orientation === 'vertical' ? w : Math.max(6, w >> 3),
+        op.orientation === 'vertical' ? Math.max(6, h >> 3) : h,
+        op.seed + 131,
+      );
+      const ring = 0.5 + 0.5 * Math.sin((grainBase * 9 + along * 2) * Math.PI);
+      const macroDamp = periodicFbm(u, v, 2, Math.max(2, Math.round((2 * h) / w)), 3, 0.55, op.seed + 199);
+      const grit = fineGrit(x, y, w, h, op.seed + 223);
 
-      // Knot darkening
       let knotDark = 0;
       for (const kn of knots) {
         let du = Math.abs(u - kn.u);
@@ -431,28 +477,30 @@ function execBaseWoodPlanks(s: Surface, op: OpBaseWoodPlanks): void {
       }
 
       const i = y * w + x;
-      if (seamDistPx < 0.85) {
-        const [sr, sg, sb] = sampleRamp(op.ramp, 0.08);
+      if (seamDistPx < 0.7) {
+        const [sr, sg, sb] = sampleRamp(op.ramp, 0.14);
         s.r[i] = sr;
         s.g[i] = sg;
         s.b[i] = sb;
-        s.h[i] = 0.14;
-        s.rough[i] = 0.92;
+        s.h[i] = 0.26;
+        s.rough[i] = 0.96;
       } else {
-        const bevel = clamp01((seamDistPx - 0.85) / 2.2);
+        const bevel = clamp01((seamDistPx - 0.7) / 1.6);
         const shadeT = clamp01(
-          0.46 +
+          0.44 +
             plankTone[pIdx] +
-            (ring - 0.5) * op.grainStrength * 0.34 +
-            (grainBase - 0.5) * 0.22 -
-            knotDark * 0.28,
+            (macroDamp - 0.5) * 0.24 +
+            (ring - 0.5) * op.grainStrength * 0.24 +
+            (streak - 0.5) * 0.22 +
+            grit * 0.14 -
+            knotDark * 0.25,
         );
         const [cr, cg, cb] = sampleRamp(op.ramp, shadeT);
         s.r[i] = cr;
         s.g[i] = cg;
         s.b[i] = cb;
-        s.h[i] = clamp01(0.45 + bevel * 0.22 + (ring - 0.5) * 0.07 - knotDark * 0.1);
-        s.rough[i] = 0.84;
+        s.h[i] = clamp01(0.46 + bevel * 0.14 + (streak - 0.5) * 0.08 + grit * 0.03 - knotDark * 0.08);
+        s.rough[i] = 0.92;
       }
     }
   }
@@ -477,25 +525,26 @@ function execBaseConcrete(s: Surface, op: OpBaseConcrete): void {
       const edgeX = Math.min(lx, cellW - lx);
       const seamDist = Math.min(edgeX, edgeY);
 
-      const macro = periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.58, op.seed + 13);
-      const fine = periodicValueNoise(u, v, Math.max(24, w), Math.max(24, h), op.seed + 79);
-      const pits = periodicWorley(u, v, Math.max(6, w >> 3), Math.max(6, h >> 3), 0.9, op.seed + 149);
-      const isPit = pits.f1 < 0.16 * op.pitDensity;
+      const macro = periodicFbm(u, v, 2, Math.max(2, Math.round((2 * h) / w)), 4, 0.6, op.seed + 13);
+      const mid = periodicFbm(u, v, 8, Math.max(8, Math.round((8 * h) / w)), 3, 0.58, op.seed + 61);
+      const grit = fineGrit(x, y, w, h, op.seed + 79);
+      const pits = periodicWorley(u, v, Math.max(6, w >> 3), Math.max(6, h >> 3), 0.92, op.seed + 149);
+      const isPit = pits.f1 < 0.13 * op.pitDensity;
 
       const i = y * w + x;
-      let hVal = 0.52 + (macro - 0.5) * 0.16 + (fine - 0.5) * 0.06;
-      let shadeT = 0.48 + (macro - 0.5) * 0.28 + (fine - 0.5) * 0.12;
+      let hVal = 0.5 + (macro - 0.5) * 0.12 + (mid - 0.5) * 0.1 + grit * 0.055;
+      let shadeT = 0.45 + (macro - 0.5) * 0.3 + (mid - 0.5) * 0.22 + grit * 0.18;
 
-      if (seamDist < 0.9) {
-        hVal -= 0.26;
-        shadeT -= 0.22;
-      } else if (seamDist < 2.2) {
-        hVal -= 0.08 * (1 - (seamDist - 0.9) / 1.3);
+      if (seamDist < 0.8) {
+        hVal -= 0.18;
+        shadeT -= 0.18;
+      } else if (seamDist < 1.8) {
+        hVal -= 0.05 * (1 - (seamDist - 0.8));
       }
 
       if (isPit) {
-        hVal -= 0.2;
-        shadeT -= 0.22;
+        hVal -= 0.14;
+        shadeT -= 0.16;
       }
 
       const [cr, cg, cb] = sampleRamp(op.ramp, clamp01(shadeT));
@@ -503,7 +552,7 @@ function execBaseConcrete(s: Surface, op: OpBaseConcrete): void {
       s.g[i] = cg;
       s.b[i] = cb;
       s.h[i] = clamp01(hVal);
-      s.rough[i] = clamp01(op.roughness + (fine - 0.5) * 0.12);
+      s.rough[i] = clamp01(Math.max(0.86, op.roughness + grit * 0.1));
     }
   }
 }
@@ -518,10 +567,11 @@ function execBaseHexPlate(s: Surface, op: OpBaseHexPlate): void {
     const v = y / h;
     for (let x = 0; x < w; x++) {
       const u = x / w;
-      const wear = periodicFbm(u, v, 4, Math.max(4, Math.round((4 * h) / w)), 3, 0.55, op.seed + 23);
+      const wear = periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.58, op.seed + 23);
+      const grit = fineGrit(x, y, w, h, op.seed + 67);
 
-      let hVal = 0.45;
-      let shadeT = 0.45 + (wear - 0.5) * 0.2;
+      let hVal = 0.46;
+      let shadeT = 0.42 + (wear - 0.5) * 0.26 + grit * 0.14;
 
       if (op.style === 'diamond_plate') {
         const gx = u * cx;
@@ -533,25 +583,22 @@ function execBaseHexPlate(s: Surface, op: OpBaseHexPlate): void {
         const diag = ((ix + iy) & 1) === 0 ? 1 : -1;
         const rx = fx * 0.7071 + fy * diag * 0.7071;
         const ry = -fx * diag * 0.7071 + fy * 0.7071;
-        const lug = Math.max(0, 1 - Math.hypot(rx * 2.2, ry * 6.0));
-        hVal = 0.42 + lug * 0.34 + (wear - 0.5) * 0.05;
-        shadeT = 0.4 + lug * 0.32 + (wear - 0.5) * 0.18;
+        const lug = Math.max(0, 1 - Math.hypot(rx * 2.3, ry * 6.2));
+        hVal = 0.44 + lug * 0.22 + (wear - 0.5) * 0.06 + grit * 0.03;
+        shadeT = 0.38 + lug * 0.26 + (wear - 0.5) * 0.24 + grit * 0.14;
       } else if (op.style === 'hex') {
-        // Periodic staggered Voronoi approximates crisp interlocking hex plates
         const worley = periodicWorley(u, v, cx, cy, 0.12, op.seed + 5);
-        const groove = clamp01((worley.edge - 0.07) / 0.08);
-        hVal = 0.22 + groove * 0.48 + (worley.cellHash - 0.5) * 0.06;
-        shadeT = 0.2 + groove * 0.42 + (worley.cellHash - 0.5) * 0.14 + (wear - 0.5) * 0.16;
+        const groove = clamp01((worley.edge - 0.05) / 0.07);
+        hVal = 0.3 + groove * 0.28 + (worley.cellHash - 0.5) * 0.05 + grit * 0.03;
+        shadeT = 0.24 + groove * 0.34 + (worley.cellHash - 0.5) * 0.14 + (wear - 0.5) * 0.24 + grit * 0.14;
       } else {
-        // Octagonal industrial floor grid
         const fx = Math.abs(modFloat(u * cx, 1) - 0.5) * 2;
         const fy = Math.abs(modFloat(v * cy, 1) - 0.5) * 2;
         const oct = Math.max(fx, fy, (fx + fy) * 0.72);
-        const plate = oct < 0.84 ? 1 : 0;
-        const bevel = clamp01((0.88 - oct) / 0.12);
-        const centerDimple = Math.hypot(fx, fy) < 0.25 ? -0.14 : 0;
-        hVal = 0.2 + plate * 0.3 + bevel * 0.22 + centerDimple;
-        shadeT = 0.22 + bevel * 0.42 + (wear - 0.5) * 0.18 + centerDimple * 0.4;
+        const bevel = clamp01((0.88 - oct) / 0.1);
+        const centerDimple = Math.hypot(fx, fy) < 0.22 ? -0.1 : 0;
+        hVal = 0.32 + bevel * 0.26 + centerDimple + grit * 0.03;
+        shadeT = 0.26 + bevel * 0.32 + (wear - 0.5) * 0.24 + centerDimple * 0.35 + grit * 0.14;
       }
 
       const [cr, cg, cb] = sampleRamp(op.ramp, clamp01(shadeT));
@@ -560,11 +607,15 @@ function execBaseHexPlate(s: Surface, op: OpBaseHexPlate): void {
       s.g[i] = cg;
       s.b[i] = cb;
       s.h[i] = clamp01(hVal);
-      s.rough[i] = clamp01(op.roughness + (wear - 0.5) * 0.2);
+      s.rough[i] = clamp01(Math.max(0.55, op.roughness + (wear - 0.5) * 0.24));
     }
   }
 }
 
+/**
+ * Gritty sinewy bio-horror flesh wall (torn muscle fibers, tangled tendons,
+ * dark cavities, dried blood) — avoids glossy/bubbly cartoon look.
+ */
 function execBaseFlesh(s: Surface, op: OpBaseFlesh): void {
   const w = s.width;
   const h = s.height;
@@ -575,26 +626,32 @@ function execBaseFlesh(s: Surface, op: OpBaseFlesh): void {
     const v = y / h;
     for (let x = 0; x < w; x++) {
       const u = x / w;
-      const warpX = (periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 3, 0.55, op.seed + 17) - 0.5) * 0.08;
-      const warpY = (periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 3, 0.55, op.seed + 53) - 0.5) * 0.08;
+      const warpX = (periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.58, op.seed + 17) - 0.5) * 0.14;
+      const warpY = (periodicFbm(u, v, 3, Math.max(3, Math.round((3 * h) / w)), 4, 0.58, op.seed + 53) - 0.5) * 0.14;
       const wu = modFloat(u + warpX, 1);
       const wv = modFloat(v + warpY, 1);
 
-      const cell = periodicWorley(wu, wv, cx, cy, 0.85, op.seed + 7);
-      const ridge = periodicRidgedFbm(wu, wv, cx, cy, 4, 0.55, op.seed + 109);
-      const bulge = clamp01(1 - cell.f1 * 1.25);
-      const veinMask = Math.pow(ridge, 3.2) * op.veinStrength;
+      // Elongated striated sinew/tendon ridges rather than round spheres
+      const sinew1 = periodicRidgedFbm(wu, wv, cx * 2, Math.max(2, cy), 4, 0.58, op.seed + 7);
+      const sinew2 = periodicRidgedFbm(wu, wv, Math.max(2, cx), cy * 2, 4, 0.56, op.seed + 71);
+      const fibers = sinew1 * 0.6 + sinew2 * 0.4;
+      const tissue = periodicFbm(wu, wv, cx, cy, 4, 0.6, op.seed + 131);
+      const cavity = periodicWorley(wu, wv, cx, cy, 0.9, op.seed + 191);
+      const deepCrevice = cavity.edge < 0.12 ? (0.12 - cavity.edge) / 0.12 : 0;
+      const veinMask = Math.pow(sinew1, 3.8) * op.veinStrength;
+      const grit = fineGrit(x, y, w, h, op.seed + 251);
 
-      const [fr, fg, fb] = sampleRamp(op.ramp, clamp01(0.2 + bulge * 0.58 + (cell.cellHash - 0.5) * 0.16));
-      const [vr, vg, vb] = sampleRamp(op.veinRamp, clamp01(0.35 + ridge * 0.5));
-      const vm = clamp01(veinMask);
+      const fleshTone = clamp01(0.18 + fibers * 0.46 + (tissue - 0.5) * 0.24 - deepCrevice * 0.28 + grit * 0.16);
+      const [fr, fg, fb] = sampleRamp(op.ramp, fleshTone);
+      const [vr, vg, vb] = sampleRamp(op.veinRamp, clamp01(0.24 + sinew2 * 0.45));
+      const vm = clamp01(veinMask * 0.72);
 
       const i = y * w + x;
       s.r[i] = fr * (1 - vm) + vr * vm;
       s.g[i] = fg * (1 - vm) + vg * vm;
       s.b[i] = fb * (1 - vm) + vb * vm;
-      s.h[i] = clamp01(0.22 + Math.sqrt(bulge) * 0.54 + vm * 0.18);
-      s.rough[i] = clamp01(0.28 + (1 - bulge) * 0.35);
+      s.h[i] = clamp01(0.32 + fibers * 0.34 + (tissue - 0.5) * 0.12 - deepCrevice * 0.22 + grit * 0.04);
+      s.rough[i] = clamp01(0.58 + (1 - fibers) * 0.32);
     }
   }
 }
@@ -612,9 +669,9 @@ function execTrimBand(s: Surface, op: OpTrimBand): void {
   const thickPx = Math.max(4, Math.round(op.thickness * span));
   const start = Math.round(op.pos * span - thickPx * 0.5);
 
-  // Drop shadow underneath/right of trim band
-  for (let d = 0; d < 3; d++) {
-    const shAlpha = 0.38 - d * 0.11;
+  // Subtle realistic contact shadow beneath/beside trim
+  for (let d = 0; d < 2; d++) {
+    const shAlpha = 0.26 - d * 0.11;
     for (let l = 0; l < length; l++) {
       const x = isHoriz ? l : start + thickPx + d;
       const y = isHoriz ? start + thickPx + d : l;
@@ -626,7 +683,7 @@ function execTrimBand(s: Surface, op: OpTrimBand): void {
 
   for (let t = 0; t < thickPx; t++) {
     const edgeDist = Math.min(t, thickPx - 1 - t);
-    const bevelT = clamp01((edgeDist + 0.5) / Math.min(3, thickPx * 0.35));
+    const bevelT = clamp01((edgeDist + 0.5) / Math.min(2.2, thickPx * 0.3));
 
     for (let l = 0; l < length; l++) {
       const x = isHoriz ? l : start + t;
@@ -634,38 +691,42 @@ function execTrimBand(s: Surface, op: OpTrimBand): void {
       const u = s.wrapX(x) / w;
       const v = s.wrapY(y) / h;
 
-      const noise = periodicFbm(u, v, 8, Math.max(8, Math.round((8 * h) / w)), 2, 0.5, op.seed + 17);
-      let hVal = 0.66 + bevelT * 0.16;
-      let shadeT = 0.45 + bevelT * 0.16 + (noise - 0.5) * 0.14;
+      const noise = periodicFbm(u, v, 6, Math.max(6, Math.round((6 * h) / w)), 3, 0.58, op.seed + 17);
+      const grit = fineGrit(x, y, w, h, op.seed + 83);
+      let hVal = 0.6 + bevelT * 0.1;
+      let shadeT = 0.4 + bevelT * 0.12 + (noise - 0.5) * 0.24 + grit * 0.14;
       let ramp = op.ramp;
 
       if (op.style === 'ridged') {
-        const groove = (t === Math.floor(thickPx * 0.3) || t === Math.floor(thickPx * 0.7)) ? -0.18 : 0;
+        const groove = (t === Math.floor(thickPx * 0.32) || t === Math.floor(thickPx * 0.68)) ? -0.14 : 0;
         hVal += groove;
-        shadeT += groove * 0.8;
+        shadeT += groove * 0.7;
       } else if (op.style === 'hazard') {
-        // Diagonal warning stripes (period divides length cleanly for seamless wrap!)
         const stripePeriod = Math.max(8, Math.round(length / Math.max(4, Math.round(length / 10))));
         const diag = ((l + t) % stripePeriod + stripePeriod) % stripePeriod;
         const isBlack = diag < stripePeriod * 0.5;
-        if (edgeDist >= 1) {
+        // Chipped, dirty industrial paint wear on hazard stripes
+        const paintWorn = noise < 0.34;
+        if (edgeDist >= 1 && !paintWorn) {
           if (isBlack) {
             ramp = 'metal_dark';
-            shadeT = 0.16 + (noise - 0.5) * 0.1;
+            shadeT = 0.22 + (noise - 0.5) * 0.14 + grit * 0.12;
           } else {
             ramp = hazardRamp;
-            shadeT = 0.62 + (noise - 0.5) * 0.14;
+            shadeT = 0.48 + (noise - 0.5) * 0.22 + grit * 0.14;
           }
+        } else if (paintWorn) {
+          ramp = 'metal_rust';
+          shadeT = 0.32 + grit * 0.14;
         }
       }
 
-      if (edgeDist === 0) {
-        shadeT -= 0.22;
-        hVal -= 0.16;
-      }
+      // Soft top highlight / bottom shade without cartoon black outlines
+      if (t === 0) shadeT += 0.06;
+      if (t === thickPx - 1) shadeT -= 0.1;
 
       const [cr, cg, cb] = sampleRamp(ramp, clamp01(shadeT));
-      s.blendPixel(x, y, cr, cg, cb, 0.98, clamp01(hVal), 'replace', 0.42);
+      s.blendPixel(x, y, cr, cg, cb, 0.96, clamp01(hVal), 'replace', 0.66);
       s.dampenEmissive(x, y, 0.05);
     }
   }
@@ -674,12 +735,12 @@ function execTrimBand(s: Surface, op: OpTrimBand): void {
     const count = Math.max(2, op.rivetCount);
     const step = length / count;
     const centerT = start + Math.floor(thickPx * 0.5);
-    const [rr, rg, rb] = sampleRamp(op.ramp, 0.78);
+    const [rr, rg, rb] = sampleRamp(op.ramp, 0.66);
     for (let k = 0; k < count; k++) {
       const posL = Math.round((k + 0.5) * step);
       const rx = isHoriz ? posL : centerT;
       const ry = isHoriz ? centerT : posL;
-      s.drawRivet(rx, ry, Math.min(2, Math.max(1.1, thickPx * 0.18)), rr, rg, rb, 0.14, 0.3);
+      s.drawRivet(rx, ry, Math.min(1.5, Math.max(1.0, thickPx * 0.15)), rr, rg, rb, 0.09, 0.55);
     }
   }
 }
@@ -701,7 +762,6 @@ function isInsideWindowShape(
     }
     return true;
   }
-  // oct
   const corner = Math.min(hw, hh) * 0.42;
   return Math.abs(dx) + Math.abs(dy) <= hw + hh - corner;
 }
@@ -722,19 +782,19 @@ function execRecessedWindow(s: Surface, op: OpRecessedWindow): void {
 
   const rng = new SeededRng(op.seed);
 
-  // 1. Subtle ambient shadow halo around outer frame
-  for (let dy = -Math.ceil(outerHh) - 2; dy <= Math.ceil(outerHh) + 3; dy++) {
-    for (let dx = -Math.ceil(outerHw) - 2; dx <= Math.ceil(outerHw) + 3; dx++) {
-      const inOuter = isInsideWindowShape(dx, dy, outerHw + 1.5, outerHh + 1.5, op.shape);
+  // Subtle recessed shadow around frame edge (no heavy black comic outline)
+  for (let dy = -Math.ceil(outerHh) - 1; dy <= Math.ceil(outerHh) + 2; dy++) {
+    for (let dx = -Math.ceil(outerHw) - 1; dx <= Math.ceil(outerHw) + 2; dx++) {
+      const inOuter = isInsideWindowShape(dx, dy, outerHw + 1.2, outerHh + 1.2, op.shape);
       const inExact = isInsideWindowShape(dx, dy, outerHw, outerHh, op.shape);
       if (inOuter && !inExact) {
-        const sh = dy > 0 || dx > 0 ? 0.58 : 0.76;
+        const sh = dy > 0 || dx > 0 ? 0.72 : 0.85;
         s.multiplyColor(cx + dx, cy + dy, sh, sh, sh);
       }
     }
   }
 
-  // 2. Frame + Recessed Interior
+  // Frame + Recessed Gritty Interior
   for (let dy = -Math.ceil(outerHh); dy <= Math.ceil(outerHh); dy++) {
     for (let dx = -Math.ceil(outerHw); dx <= Math.ceil(outerHw); dx++) {
       const inOuter = isInsideWindowShape(dx, dy, outerHw, outerHh, op.shape);
@@ -745,51 +805,47 @@ function execRecessedWindow(s: Surface, op: OpRecessedWindow): void {
       const u = s.wrapX(x) / w;
       const v = s.wrapY(y) / h;
       const inInner = isInsideWindowShape(dx, dy, innerHw, innerHh, op.shape);
+      const grit = fineGrit(x, y, w, h, op.seed + 137);
 
       if (!inInner) {
-        // Heavy architectural frame
-        const fNoise = periodicFbm(u, v, 8, Math.max(8, Math.round((8 * h) / w)), 2, 0.5, op.seed + 31);
-        // Bevel: higher in center of frame
-        const nearOuter = !isInsideWindowShape(dx, dy, outerHw - 1.2, outerHh - 1.2, op.shape);
+        const fNoise = periodicFbm(u, v, 8, Math.max(8, Math.round((8 * h) / w)), 3, 0.55, op.seed + 31);
         const nearInner = isInsideWindowShape(dx, dy, innerHw + 1.2, innerHh + 1.2, op.shape);
-        let hVal = 0.76;
-        let shadeT = 0.52 + (fNoise - 0.5) * 0.2;
-        if (nearOuter) {
-          hVal = 0.62;
+        let hVal = 0.68 + (fNoise - 0.5) * 0.06;
+        let shadeT = 0.44 + (fNoise - 0.5) * 0.24 + grit * 0.16;
+        if (nearInner) {
+          hVal = 0.52;
           shadeT -= 0.1;
         }
-        if (nearInner) {
-          hVal = 0.56;
-          shadeT -= 0.16;
-        }
         const [fr, fg, fb] = sampleRamp(op.frameRamp, clamp01(shadeT));
-        s.blendPixel(x, y, fr, fg, fb, 1, hVal, 'replace', 0.65);
+        s.blendPixel(x, y, fr, fg, fb, 1, clamp01(hVal), 'replace', 0.82);
         s.dampenEmissive(x, y, 0);
       } else {
-        // Recessed interior cavity
-        const nx = dx / innerHw; // -1..1
-        const ny = dy / innerHh; // -1..1
-        const depthAO = clamp01(1 - Math.max(Math.abs(nx), Math.abs(ny)) * 0.55);
-        const topShadow = ny < -0.55 ? clamp01((ny + 1) / 0.45) : 1;
+        const nx = dx / innerHw;
+        const ny = dy / innerHh;
+        const depthAO = clamp01(1 - Math.max(Math.abs(nx), Math.abs(ny)) * 0.68);
+        const topShadow = ny < -0.45 ? clamp01((ny + 1) / 0.55) : 1;
+        const grime = periodicFbm(u, v, 6, Math.max(6, Math.round((6 * h) / w)), 3, 0.58, op.seed + 51);
 
         if (op.interior === 'dark_void') {
-          const glow = 0.08 + depthAO * 0.12 * topShadow;
-          const [ir, ig, ib] = sampleRamp('metal_dark', glow);
-          s.blendPixel(x, y, ir, ig, ib, 1, 0.08, 'replace', 0.95);
+          // Deep atmospheric dark interior with faint cold ambient falloff
+          const cavityShade = clamp01(0.06 + depthAO * 0.14 * topShadow + (grime - 0.5) * 0.08 + grit * 0.06);
+          const [ir, ig, ib] = sampleRamp('metal_steel', cavityShade);
+          s.blendPixel(x, y, ir, ig, ib, 1, 0.16, 'replace', 0.96);
           s.dampenEmissive(x, y, 0);
         } else if (op.interior === 'stained') {
-          const cell = periodicWorley(u, v, 10, Math.max(10, Math.round((10 * h) / w)), 0.7, op.seed + 83);
-          const lead = cell.edge < 0.12;
+          const cell = periodicWorley(u, v, 8, Math.max(8, Math.round((8 * h) / w)), 0.7, op.seed + 83);
+          const lead = cell.edge < 0.13;
           if (lead) {
-            s.blendPixel(x, y, 18, 16, 18, 1, 0.22, 'replace', 0.7);
+            s.blendPixel(x, y, 16, 15, 16, 1, 0.26, 'replace', 0.85);
             s.dampenEmissive(x, y, 0);
           } else {
-            const palettePick = cell.cellHash < 0.35 ? 'lava_orange' : cell.cellHash < 0.7 ? 'flesh_red' : 'tech_blue';
-            const [gr, gg, gb] = sampleRamp(palettePick, clamp01(0.42 + depthAO * 0.4));
-            s.blendPixel(x, y, gr, gg, gb, 1, 0.12, 'replace', 0.4);
-            s.addEmissive(x, y, gr, gg, gb, 0.45 * depthAO);
+            const palettePick = cell.cellHash < 0.4 ? 'lava_orange' : cell.cellHash < 0.75 ? 'flesh_red' : 'tech_blue';
+            const [gr, gg, gb] = sampleRamp(palettePick, clamp01(0.24 + depthAO * 0.36 * grime));
+            s.blendPixel(x, y, gr, gg, gb, 1, 0.18, 'replace', 0.65);
+            s.addEmissive(x, y, gr, gg, gb, 0.24 * depthAO);
           }
         } else {
+          // Dirty frosted glass with restrained, eerie dim glow behind grime
           const glowRamp =
             op.interior === 'glow_amber'
               ? 'lava_orange'
@@ -798,20 +854,20 @@ function execRecessedWindow(s: Surface, op: OpRecessedWindow): void {
                 : op.interior === 'glow_blue'
                   ? 'tech_blue'
                   : 'flesh_red';
-          const flicker = periodicFbm(u, v, 6, Math.max(6, Math.round((6 * h) / w)), 2, 0.5, op.seed + 51);
-          const intensity = clamp01((0.35 + depthAO * 0.55) * (0.75 + flicker * 0.35) * (0.6 + 0.4 * topShadow));
+          const dirtAtten = 0.45 + grime * 0.55;
+          const intensity = clamp01((0.18 + depthAO * 0.5) * dirtAtten * (0.45 + 0.55 * topShadow) + grit * 0.08);
           const [gr, gg, gb] = sampleRamp(glowRamp, intensity);
-          s.blendPixel(x, y, gr, gg, gb, 1, 0.1, 'replace', 0.3);
-          s.addEmissive(x, y, gr, gg, gb, 0.65 * intensity);
+          s.blendPixel(x, y, gr, gg, gb, 1, 0.18, 'replace', 0.6);
+          s.addEmissive(x, y, gr, gg, gb, 0.36 * intensity);
         }
       }
     }
   }
 
-  // 3. Iron grate bars across the interior
-  const [barR, barG, barB] = sampleRamp(op.barRamp, 0.52);
-  const [barHiR, barHiG, barHiB] = sampleRamp(op.barRamp, 0.74);
-  const barHalf = Math.max(0.7, Math.min(1.6, Math.min(innerHw, innerHh) * 0.08));
+  // Thin weathered iron bars
+  const [barR, barG, barB] = sampleRamp(op.barRamp, 0.46);
+  const [barHiR, barHiG, barHiB] = sampleRamp(op.barRamp, 0.64);
+  const barHalf = Math.max(0.55, Math.min(1.15, Math.min(innerHw, innerHh) * 0.065));
 
   const barXs: number[] = [];
   for (let i = 1; i <= op.barsX; i++) {
@@ -832,51 +888,50 @@ function execRecessedWindow(s: Surface, op: OpRecessedWindow): void {
       for (const by of barYs) minDistY = Math.min(minDistY, Math.abs(dy - by));
 
       const onBar = minDistX <= barHalf || minDistY <= barHalf;
-      const inBarShadow = !onBar && (minDistX <= barHalf + 1.6 || minDistY <= barHalf + 1.6);
+      const inBarShadow = !onBar && (minDistX <= barHalf + 1.3 || minDistY <= barHalf + 1.3);
 
       if (onBar) {
         const x = cx + dx;
         const y = cy + dy;
-        const isCross = minDistX <= barHalf + 0.6 && minDistY <= barHalf + 0.6;
+        const isCross = minDistX <= barHalf + 0.5 && minDistY <= barHalf + 0.5;
         const dist = Math.min(minDistX, minDistY);
-        const cyl = Math.sqrt(Math.max(0, 1 - (dist / (barHalf + 0.3)) ** 2));
-        const cr = isCross ? barHiR : barR * (0.72 + 0.4 * cyl);
-        const cg = isCross ? barHiG : barG * (0.72 + 0.4 * cyl);
-        const cb = isCross ? barHiB : barB * (0.72 + 0.4 * cyl);
-        s.blendPixel(x, y, cr, cg, cb, 1, clamp01(0.56 + cyl * 0.14 + (isCross ? 0.06 : 0)), 'replace', 0.42);
+        const cyl = Math.sqrt(Math.max(0, 1 - (dist / (barHalf + 0.25)) ** 2));
+        const g = 1 + fineGrit(x, y, w, h, op.seed + 293) * 0.2;
+        const cr = (isCross ? barHiR : barR * (0.76 + 0.3 * cyl)) * g;
+        const cg = (isCross ? barHiG : barG * (0.76 + 0.3 * cyl)) * g;
+        const cb = (isCross ? barHiB : barB * (0.76 + 0.3 * cyl)) * g;
+        s.blendPixel(x, y, cr, cg, cb, 1, clamp01(0.54 + cyl * 0.1 + (isCross ? 0.04 : 0)), 'replace', 0.72);
         s.dampenEmissive(x, y, 0.05);
       } else if (inBarShadow) {
-        s.multiplyColor(cx + dx, cy + dy, 0.55, 0.55, 0.55);
+        s.multiplyColor(cx + dx, cy + dy, 0.65, 0.65, 0.65);
       }
     }
   }
 
-  // 4. Optional projecting stone/metal windowsill with drop shadow
+  // Projecting weathered sill with soft drop shadow
   if (op.sill) {
     const sillW = winW + 4;
-    const sillH = Math.max(3, Math.round(framePx * 1.1));
+    const sillH = Math.max(3, Math.round(framePx * 1.0));
     const sillX = Math.round(cx - sillW * 0.5);
     const sillY = Math.round(cy + outerHh - 1);
-    const [sr, sg, sb] = sampleRamp(op.frameRamp, 0.62);
-    s.drawBeveledRect(sillX, sillY, sillW, sillH, sr, sg, sb, 0.84, 1.5, 0.18, 0.68, 1);
-    // Drop shadow below sill
+    const [sr, sg, sb] = sampleRamp(op.frameRamp, 0.54);
+    s.drawBeveledRect(sillX, sillY, sillW, sillH, sr, sg, sb, 0.74, 1.2, 0.12, 0.84, 0.96, 0.05);
     for (let sy = 0; sy < 3; sy++) {
-      const f = 0.55 + sy * 0.14;
+      const f = 0.68 + sy * 0.1;
       for (let sx = 0; sx < sillW; sx++) {
         s.multiplyColor(sillX + sx, sillY + sillH + sy, f, f, f);
       }
     }
   }
 
-  // Optional subtle corner rivets on metal frames
-  if (op.shape === 'rect' && rng.chance(0.45) && framePx >= 3) {
-    const [rr, rg, rb] = sampleRamp(op.frameRamp, 0.78);
+  if (op.shape === 'rect' && rng.chance(0.4) && framePx >= 3) {
+    const [rr, rg, rb] = sampleRamp(op.frameRamp, 0.66);
     const rxOff = Math.round(outerHw - framePx * 0.5);
     const ryOff = Math.round(outerHh - framePx * 0.5);
-    s.drawRivet(cx - rxOff, cy - ryOff, 1.1, rr, rg, rb, 0.12);
-    s.drawRivet(cx + rxOff, cy - ryOff, 1.1, rr, rg, rb, 0.12);
-    s.drawRivet(cx - rxOff, cy + ryOff, 1.1, rr, rg, rb, 0.12);
-    s.drawRivet(cx + rxOff, cy + ryOff, 1.1, rr, rg, rb, 0.12);
+    s.drawRivet(cx - rxOff, cy - ryOff, 0.95, rr, rg, rb, 0.08, 0.6);
+    s.drawRivet(cx + rxOff, cy - ryOff, 0.95, rr, rg, rb, 0.08, 0.6);
+    s.drawRivet(cx - rxOff, cy + ryOff, 0.95, rr, rg, rb, 0.08, 0.6);
+    s.drawRivet(cx + rxOff, cy + ryOff, 0.95, rr, rg, rb, 0.08, 0.6);
   }
 }
 
@@ -887,11 +942,10 @@ function execVentGrate(s: Surface, op: OpVentGrate): void {
   const vh = Math.max(10, Math.round(op.h * h));
   const x0 = Math.round(op.cx * w - vw * 0.5);
   const y0 = Math.round(op.cy * h - vh * 0.5);
-  const border = Math.max(2, Math.round(Math.min(vw, vh) * 0.12));
+  const border = Math.max(2, Math.round(Math.min(vw, vh) * 0.11));
 
-  // Outer frame
-  const [fr, fg, fb] = sampleRamp(op.frameRamp, 0.52);
-  s.drawBeveledRect(x0, y0, vw, vh, fr, fg, fb, 0.72, 1.5, 0.15, 0.45, 1);
+  const [fr, fg, fb] = sampleRamp(op.frameRamp, 0.45);
+  s.drawBeveledRect(x0, y0, vw, vh, fr, fg, fb, 0.64, 1.2, 0.1, 0.72, 1, 0.05);
 
   const ix0 = x0 + border;
   const iy0 = y0 + border;
@@ -907,28 +961,28 @@ function execVentGrate(s: Surface, op: OpVentGrate): void {
 
       if (op.style === 'louvers_h') {
         const m = dy % spacing;
-        slat = m === 0 ? 0.25 : m === 1 ? 0.95 : 0.0;
+        slat = m === 0 ? 0.3 : m === 1 ? 0.88 : 0.0;
       } else if (op.style === 'louvers_v') {
         const m = dx % spacing;
-        slat = m === 0 ? 0.25 : m === 1 ? 0.95 : 0.0;
+        slat = m === 0 ? 0.3 : m === 1 ? 0.88 : 0.0;
       } else if (op.style === 'mesh') {
         const mx = dx % spacing === 0;
         const my = dy % spacing === 0;
-        slat = mx && my ? 1.0 : mx || my ? 0.72 : 0.0;
+        slat = mx && my ? 0.95 : mx || my ? 0.68 : 0.0;
       } else {
-        // Industrial oval slots
         const m = dy % spacing;
         const margin = Math.max(2, Math.round(iw * 0.1));
         const inSlot = m >= 1 && m < spacing - 1 && dx >= margin && dx < iw - margin;
-        slat = inSlot ? 0.0 : 0.85;
+        slat = inSlot ? 0.0 : 0.82;
       }
 
+      const grit = fineGrit(x, y, w, h, op.seed + 41);
       if (slat <= 0.05) {
-        s.blendPixel(x, y, 10, 11, 12, 1, 0.06, 'replace', 0.95);
+        s.blendPixel(x, y, 10, 11, 12, 1, 0.14, 'replace', 0.96);
         s.dampenEmissive(x, y, 0);
       } else {
-        const [sr, sg, sb] = sampleRamp(op.slatRamp, clamp01(0.28 + slat * 0.36));
-        s.blendPixel(x, y, sr, sg, sb, 1, clamp01(0.32 + slat * 0.34), 'replace', 0.4);
+        const [sr, sg, sb] = sampleRamp(op.slatRamp, clamp01(0.26 + slat * 0.3 + grit * 0.14));
+        s.blendPixel(x, y, sr, sg, sb, 1, clamp01(0.36 + slat * 0.22), 'replace', 0.68);
         s.dampenEmissive(x, y, 0);
       }
     }
@@ -942,13 +996,13 @@ function execPipeRun(s: Surface, op: OpPipeRun): void {
   const span = isHoriz ? h : w;
   const length = isHoriz ? w : h;
   const center = Math.round(op.pos * span);
-  const rad = Math.max(2.5, op.radiusPx);
+  const rad = Math.max(2.2, op.radiusPx);
   const radI = Math.ceil(rad);
 
-  // Drop shadow behind pipe
+  // Soft realistic drop shadow
   const shOff = Math.max(1, Math.round(op.shadowPx));
   for (let d = -radI; d <= radI; d++) {
-    const shStrength = clamp01(1 - Math.abs(d) / (rad + 1.5)) * 0.52;
+    const shStrength = clamp01(1 - Math.abs(d) / (rad + 1.4)) * 0.38;
     for (let l = 0; l < length; l++) {
       const x = isHoriz ? l : center + d + shOff;
       const y = isHoriz ? center + d + shOff : l;
@@ -956,32 +1010,30 @@ function execPipeRun(s: Surface, op: OpPipeRun): void {
     }
   }
 
-  // Pipe cylindrical body
   for (let d = -radI; d <= radI; d++) {
     const norm = d / rad;
     if (Math.abs(norm) > 1) continue;
     const cylH = Math.sqrt(Math.max(0, 1 - norm * norm));
-    // Specular highlight band slightly offset toward light source (-0.35)
-    const spec = Math.exp(-Math.pow((norm + 0.35) * 2.8, 2));
+    const spec = Math.exp(-Math.pow((norm + 0.34) * 3.0, 2));
 
     for (let l = 0; l < length; l++) {
       const x = isHoriz ? l : center + d;
       const y = isHoriz ? center + d : l;
       const u = s.wrapX(x) / w;
       const v = s.wrapY(y) / h;
-      const grime = periodicFbm(u, v, 6, Math.max(6, Math.round((6 * h) / w)), 2, 0.5, op.seed + 19);
+      const grime = periodicFbm(u, v, 6, Math.max(6, Math.round((6 * h) / w)), 3, 0.56, op.seed + 19);
+      const grit = fineGrit(x, y, w, h, op.seed + 73);
 
-      const shadeT = clamp01(0.22 + cylH * 0.45 + spec * 0.28 + (grime - 0.5) * 0.14);
+      const shadeT = clamp01(0.2 + cylH * 0.38 + spec * 0.22 + (grime - 0.5) * 0.24 + grit * 0.14);
       const [pr, pg, pb] = sampleRamp(op.ramp, shadeT);
-      s.blendPixel(x, y, pr, pg, pb, 1, clamp01(0.54 + cylH * 0.36), 'replace', 0.34);
+      s.blendPixel(x, y, pr, pg, pb, 1, clamp01(0.54 + cylH * 0.26), 'replace', 0.54);
       s.dampenEmissive(x, y, 0);
     }
   }
 
-  // Pipe flanges / joint rings evenly spaced along length
   const rings = Math.max(1, Math.round(op.rings));
   const ringStep = length / rings;
-  const ringRad = rad + 1.4;
+  const ringRad = rad + 1.1;
   const ringRadI = Math.ceil(ringRad);
 
   for (let k = 0; k < rings; k++) {
@@ -992,11 +1044,12 @@ function execPipeRun(s: Surface, op: OpPipeRun): void {
         const norm = d / ringRad;
         if (Math.abs(norm) > 1) continue;
         const cylH = Math.sqrt(Math.max(0, 1 - norm * norm));
-        const shadeT = clamp01((edgeRing ? 0.26 : 0.42) + cylH * 0.42);
-        const [rr, rg, rb] = sampleRamp(op.ringRamp, shadeT);
         const x = isHoriz ? posL + dl : center + d;
         const y = isHoriz ? center + d : posL + dl;
-        s.blendPixel(x, y, rr, rg, rb, 1, clamp01(0.62 + cylH * 0.34 - (edgeRing ? 0.08 : 0)), 'replace', 0.32);
+        const grit = fineGrit(x, y, w, h, op.seed + 111);
+        const shadeT = clamp01((edgeRing ? 0.24 : 0.38) + cylH * 0.34 + grit * 0.14);
+        const [rr, rg, rb] = sampleRamp(op.ringRamp, shadeT);
+        s.blendPixel(x, y, rr, rg, rb, 1, clamp01(0.6 + cylH * 0.24 - (edgeRing ? 0.06 : 0)), 'replace', 0.58);
       }
     }
   }
@@ -1011,31 +1064,27 @@ function execComputerConsole(s: Surface, op: OpComputerConsole): void {
   const y0 = Math.round(op.cy * h - ch * 0.5);
   const rng = new SeededRng(op.seed);
 
-  // Outer metal housing
-  const [cr, cg, cb] = sampleRamp(op.casingRamp, 0.48);
-  s.drawBeveledRect(x0, y0, cw, ch, cr, cg, cb, 0.72, 2, 0.16, 0.44, 1);
+  const [cr, cg, cb] = sampleRamp(op.casingRamp, 0.42);
+  s.drawBeveledRect(x0, y0, cw, ch, cr, cg, cb, 0.66, 1.5, 0.12, 0.65, 1, 0.05);
 
-  // CRT screen inset occupies top ~62% of console
   const pad = Math.max(2, Math.round(Math.min(cw, ch) * 0.1));
   const sx0 = x0 + pad;
   const sy0 = y0 + pad;
   const sw = Math.max(8, cw - pad * 2);
   const sh = Math.max(8, Math.round((ch - pad * 3) * 0.66));
 
-  // Bezel depression
-  s.drawBeveledRect(sx0 - 1, sy0 - 1, sw + 2, sh + 2, 16, 18, 20, 0.28, 1, 0.1, 0.5, 1);
+  s.drawBeveledRect(sx0 - 1, sy0 - 1, sw + 2, sh + 2, 14, 16, 18, 0.32, 1, 0.08, 0.7, 1, 0.04);
 
-  const [bgR, bgG, bgB] = sampleRamp(op.screenRamp, 0.14);
-  const [midR, midG, midB] = sampleRamp(op.screenRamp, 0.56);
-  const [hiR, hiG, hiB] = sampleRamp(op.screenRamp, 0.92);
+  const [bgR, bgG, bgB] = sampleRamp(op.screenRamp, 0.12);
+  const [midR, midG, midB] = sampleRamp(op.screenRamp, 0.5);
+  const [hiR, hiG, hiB] = sampleRamp(op.screenRamp, 0.84);
 
-  // Precompute bar heights for 'bars' mode
   const barCount = Math.max(3, Math.floor(sw / 3));
   const barHeights: number[] = [];
-  for (let b = 0; b < barCount; b++) barHeights.push(rng.float(0.2, 0.92));
+  for (let b = 0; b < barCount; b++) barHeights.push(rng.float(0.2, 0.88));
 
   for (let dy = 0; dy < sh; dy++) {
-    const scanline = (dy & 1) === 0 ? 1.0 : 0.78;
+    const scanline = (dy & 1) === 0 ? 1.0 : 0.72;
     const ny = dy / Math.max(1, sh - 1);
     for (let dx = 0; dx < sw; dx++) {
       const nx = dx / Math.max(1, sw - 1);
@@ -1044,59 +1093,59 @@ function execComputerConsole(s: Surface, op: OpComputerConsole): void {
 
       let lit = 0.08;
       if (op.screenMode === 'waveform') {
-        const waveY = 0.5 + 0.3 * Math.sin(nx * Math.PI * 4 + op.seed) * Math.cos(nx * Math.PI * 1.5);
+        const waveY = 0.5 + 0.28 * Math.sin(nx * Math.PI * 4 + op.seed) * Math.cos(nx * Math.PI * 1.5);
         const dist = Math.abs(ny - waveY) * sh;
-        if (dist < 1.1) lit = 1.0;
-        else if (dist < 2.2) lit = 0.42;
-        else if (dx % 4 === 0 || dy % 4 === 0) lit = 0.18;
+        if (dist < 1.0) lit = 0.92;
+        else if (dist < 2.0) lit = 0.36;
+        else if (dx % 4 === 0 || dy % 4 === 0) lit = 0.16;
       } else if (op.screenMode === 'radar') {
         const rdx = (nx - 0.5) * 2;
         const rdy = (ny - 0.5) * 2;
         const r = Math.hypot(rdx, rdy);
-        if (Math.abs(r - 0.78) < 0.12 || Math.abs(r - 0.42) < 0.1) lit = 0.75;
-        else if (Math.abs(rdx) < 0.08 || Math.abs(rdy) < 0.08) lit = 0.32;
-        else if (Math.hypot(rdx - 0.3, rdy + 0.25) < 0.14) lit = 1.0;
+        if (Math.abs(r - 0.78) < 0.11 || Math.abs(r - 0.42) < 0.1) lit = 0.65;
+        else if (Math.abs(rdx) < 0.08 || Math.abs(rdy) < 0.08) lit = 0.26;
+        else if (Math.hypot(rdx - 0.3, rdy + 0.25) < 0.12) lit = 0.95;
       } else if (op.screenMode === 'bars') {
         const bIdx = Math.min(barCount - 1, Math.floor((dx / sw) * barCount));
         const inBarX = dx % 3 !== 2;
         if (inBarX && 1 - ny <= barHeights[bIdx]) {
-          lit = 1 - ny > 0.7 ? 1.0 : 0.65;
+          lit = 1 - ny > 0.7 ? 0.9 : 0.56;
         }
       } else if (op.screenMode === 'matrix') {
         const cellH = hash2i(dx >> 1, dy >> 1, op.seed + 13);
         const inRow = dy % 2 === 0;
-        if (inRow && cellH > 0.58) lit = cellH > 0.86 ? 1.0 : 0.55;
+        if (inRow && cellH > 0.6) lit = cellH > 0.88 ? 0.92 : 0.48;
       } else {
-        // Tactical grid + blinking blip
         const onGrid = dx % 4 === 0 || dy % 4 === 0;
-        const blip = Math.hypot(nx - 0.62, ny - 0.42) < 0.11;
-        lit = blip ? 1.0 : onGrid ? 0.36 : 0.1;
+        const blip = Math.hypot(nx - 0.62, ny - 0.42) < 0.1;
+        lit = blip ? 0.95 : onGrid ? 0.32 : 0.09;
       }
 
-      const f = clamp01(lit * scanline);
-      const pr = bgR + (midR - bgR) * Math.min(1, f * 1.5) + (hiR - midR) * Math.max(0, f * 2 - 1);
-      const pg = bgG + (midG - bgG) * Math.min(1, f * 1.5) + (hiG - midG) * Math.max(0, f * 2 - 1);
-      const pb = bgB + (midB - bgB) * Math.min(1, f * 1.5) + (hiB - midB) * Math.max(0, f * 2 - 1);
+      // CRT corner vignette + phosphor grain
+      const vig = clamp01(1 - ((nx - 0.5) ** 2 + (ny - 0.5) ** 2) * 0.9);
+      const f = clamp01(lit * scanline * (0.65 + 0.35 * vig));
+      const pr = bgR + (midR - bgR) * Math.min(1, f * 1.4) + (hiR - midR) * Math.max(0, f * 1.9 - 1);
+      const pg = bgG + (midG - bgG) * Math.min(1, f * 1.4) + (hiG - midG) * Math.max(0, f * 1.9 - 1);
+      const pb = bgB + (midB - bgB) * Math.min(1, f * 1.4) + (hiB - midB) * Math.max(0, f * 1.9 - 1);
 
-      s.blendPixel(x, y, pr, pg, pb, 1, 0.22, 'replace', 0.2);
-      s.addEmissive(x, y, pr, pg, pb, 0.72 * f);
+      s.blendPixel(x, y, pr, pg, pb, 1, 0.28, 'replace', 0.45);
+      s.addEmissive(x, y, pr, pg, pb, 0.5 * f);
     }
   }
 
-  // Control strip below CRT: LEDs + tactile switches
   const ctrlY = sy0 + sh + Math.max(2, Math.floor((ch - pad * 2 - sh) * 0.45));
   if (ctrlY < y0 + ch - 2) {
     const leds = Math.max(2, Math.min(op.ledCount, Math.floor(sw / 4)));
     const ledRamps = ['lava_orange', 'slime_green', 'flesh_red', 'hazard_yellow', 'tech_blue'] as const;
     for (let k = 0; k < leds; k++) {
       const lx = sx0 + 2 + Math.round((k * (sw - 4)) / Math.max(1, leds - 1));
-      const lit = rng.chance(0.75);
+      const lit = rng.chance(0.65);
       const lramp = rng.pick(ledRamps);
-      const [lr, lg, lb] = sampleRamp(lramp, lit ? 0.92 : 0.2);
+      const [lr, lg, lb] = sampleRamp(lramp, lit ? 0.82 : 0.2);
       for (let oy = 0; oy <= 1; oy++) {
         for (let ox = 0; ox <= 1; ox++) {
-          s.blendPixel(lx + ox, ctrlY + oy, lr, lg, lb, 1, 0.78, 'replace', 0.25);
-          if (lit) s.addEmissive(lx + ox, ctrlY + oy, lr, lg, lb, 0.9);
+          s.blendPixel(lx + ox, ctrlY + oy, lr, lg, lb, 1, 0.68, 'replace', 0.5);
+          if (lit) s.addEmissive(lx + ox, ctrlY + oy, lr, lg, lb, 0.55);
         }
       }
     }
@@ -1112,8 +1161,8 @@ function execLightFixture(s: Surface, op: OpLightFixture): void {
   const y0 = Math.round(op.cy * h - lh * 0.5);
   const frame = Math.max(1, Math.min(3, Math.floor(Math.min(lw, lh) * 0.22)));
 
-  const [fr, fg, fb] = sampleRamp(op.frameRamp, 0.48);
-  s.drawBeveledRect(x0, y0, lw, lh, fr, fg, fb, 0.78, 1, 0.14, 0.4, 1);
+  const [fr, fg, fb] = sampleRamp(op.frameRamp, 0.42);
+  s.drawBeveledRect(x0, y0, lw, lh, fr, fg, fb, 0.68, 1, 0.1, 0.65, 1, 0.05);
 
   const gx0 = x0 + frame;
   const gy0 = y0 + frame;
@@ -1124,21 +1173,22 @@ function execLightFixture(s: Surface, op: OpLightFixture): void {
     const ny = gh <= 1 ? 0 : (dy / (gh - 1)) * 2 - 1;
     for (let dx = 0; dx < gw; dx++) {
       const nx = gw <= 1 ? 0 : (dx / (gw - 1)) * 2 - 1;
-      const core = clamp01(1 - (nx * nx * 0.35 + ny * ny * 0.35));
-      const [lr, lg, lb] = sampleRamp(op.glowRamp, clamp01(0.55 + core * 0.45));
       const x = gx0 + dx;
       const y = gy0 + dy;
+      const grime = periodicFbm(s.wrapX(x) / w, s.wrapY(y) / h, 10, 10, 2, 0.5, op.seed + 7);
+      const core = clamp01((1 - (nx * nx * 0.45 + ny * ny * 0.45)) * (0.68 + grime * 0.35));
+      const [lr, lg, lb] = sampleRamp(op.glowRamp, clamp01(0.45 + core * 0.48));
 
       const onCage =
         op.caged &&
         ((gw > gh && dx % 4 === 0) || (gh >= gw && dy % 4 === 0) || (gw >= 10 && gh >= 10 && dx === Math.floor(gw / 2)));
 
       if (onCage) {
-        s.blendPixel(x, y, fr * 0.8, fg * 0.8, fb * 0.8, 1, 0.86, 'replace', 0.35);
-        s.dampenEmissive(x, y, 0.15);
+        s.blendPixel(x, y, fr * 0.78, fg * 0.78, fb * 0.78, 1, 0.74, 'replace', 0.6);
+        s.dampenEmissive(x, y, 0.1);
       } else {
-        s.blendPixel(x, y, lr, lg, lb, 1, 0.62, 'replace', 0.15);
-        s.addEmissive(x, y, lr, lg, lb, op.intensity * (0.7 + 0.3 * core));
+        s.blendPixel(x, y, lr, lg, lb, 1, 0.56, 'replace', 0.35);
+        s.addEmissive(x, y, lr, lg, lb, op.intensity * 0.65 * (0.65 + 0.35 * core));
       }
     }
   }
@@ -1153,9 +1203,9 @@ function execCrossBrace(s: Surface, op: OpCrossBrace): void {
   const y0 = Math.round(op.cy * h - bh * 0.5);
   const x1 = x0 + bw - 1;
   const y1 = y0 + bh - 1;
-  const halfT = Math.max(1.2, op.thicknessPx * 0.5);
+  const halfT = Math.max(1.1, op.thicknessPx * 0.48);
 
-  const [mr, mg, mb] = sampleRamp(op.ramp, 0.52);
+  const [mr, mg, mb] = sampleRamp(op.ramp, 0.45);
 
   for (let y = y0 - 2; y <= y1 + 2; y++) {
     for (let x = x0 - 2; x <= x1 + 2; x++) {
@@ -1165,22 +1215,23 @@ function execCrossBrace(s: Surface, op: OpCrossBrace): void {
 
       if (d <= halfT) {
         const bevel = clamp01(1 - d / (halfT + 0.4));
-        const shade = 0.8 + 0.32 * bevel;
-        s.blendPixel(x, y, mr * shade, mg * shade, mb * shade, 1, clamp01(0.68 + bevel * 0.16), 'replace', 0.4);
+        const g = 1 + fineGrit(x, y, w, h, op.seed + 13) * 0.22;
+        const shade = (0.82 + 0.24 * bevel) * g;
+        s.blendPixel(x, y, mr * shade, mg * shade, mb * shade, 0.96, clamp01(0.62 + bevel * 0.1), 'replace', 0.68);
         s.dampenEmissive(x, y, 0.05);
-      } else if (d <= halfT + 1.8) {
-        s.multiplyColor(x, y, 0.64, 0.64, 0.64);
+      } else if (d <= halfT + 1.4) {
+        s.multiplyColor(x, y, 0.74, 0.74, 0.74);
       }
     }
   }
 
   if (op.rivets) {
-    const [rr, rg, rb] = sampleRamp(op.ramp, 0.8);
-    s.drawRivet(Math.round((x0 + x1) * 0.5), Math.round((y0 + y1) * 0.5), 1.6, rr, rg, rb, 0.16);
-    s.drawRivet(x0 + 2, y0 + 2, 1.2, rr, rg, rb, 0.12);
-    s.drawRivet(x1 - 2, y0 + 2, 1.2, rr, rg, rb, 0.12);
-    s.drawRivet(x0 + 2, y1 - 2, 1.2, rr, rg, rb, 0.12);
-    s.drawRivet(x1 - 2, y1 - 2, 1.2, rr, rg, rb, 0.12);
+    const [rr, rg, rb] = sampleRamp(op.ramp, 0.66);
+    s.drawRivet(Math.round((x0 + x1) * 0.5), Math.round((y0 + y1) * 0.5), 1.3, rr, rg, rb, 0.1, 0.58);
+    s.drawRivet(x0 + 2, y0 + 2, 1.0, rr, rg, rb, 0.08, 0.58);
+    s.drawRivet(x1 - 2, y0 + 2, 1.0, rr, rg, rb, 0.08, 0.58);
+    s.drawRivet(x0 + 2, y1 - 2, 1.0, rr, rg, rb, 0.08, 0.58);
+    s.drawRivet(x1 - 2, y1 - 2, 1.0, rr, rg, rb, 0.08, 0.58);
   }
 }
 
@@ -1192,10 +1243,9 @@ function execEmblemRelief(s: Surface, op: OpEmblemRelief): void {
   const rad = Math.max(7, Math.round(op.radius * Math.min(w, h)));
   const radI = rad + 3;
 
-  const [er, eg, eb] = sampleRamp(op.ramp, op.carved ? 0.22 : 0.64);
-  const glowColor = op.glowRamp ? sampleRamp(op.glowRamp, 0.86) : null;
+  const [er, eg, eb] = sampleRamp(op.ramp, op.carved ? 0.24 : 0.56);
+  const glowColor = op.glowRamp ? sampleRamp(op.glowRamp, 0.76) : null;
 
-  // Precompute 5-point star vertices for occult_star
   const starPts: [number, number][] = [];
   for (let i = 0; i < 5; i++) {
     const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5;
@@ -1208,49 +1258,46 @@ function execEmblemRelief(s: Surface, op: OpEmblemRelief): void {
       let mask = 0;
 
       if (op.style === 'occult_star') {
-        // Outer circle + pentagram lines
-        if (Math.abs(r - rad * 0.9) < 1.35) mask = 1;
+        if (Math.abs(r - rad * 0.9) < 1.25) mask = 1;
         for (let i = 0; i < 5; i++) {
           const a = starPts[i];
           const b = starPts[(i + 2) % 5];
           const d = distToSegment(dx, dy, a[0], a[1], b[0], b[1]);
-          if (d < 1.25) mask = Math.max(mask, 1 - d / 1.4);
+          if (d < 1.15) mask = Math.max(mask, 1 - d / 1.3);
         }
       } else if (op.style === 'gothic_cross') {
-        const armW = Math.max(1.8, rad * 0.2);
+        const armW = Math.max(1.6, rad * 0.18);
         const onV = Math.abs(dx) <= armW && Math.abs(dy) <= rad;
-        const onH = Math.abs(dy + rad * 0.22) <= armW && Math.abs(dx) <= rad * 0.72;
-        const onRing = Math.abs(r - rad * 0.45) < 1.4;
+        const onH = Math.abs(dy + rad * 0.22) <= armW && Math.abs(dx) <= rad * 0.7;
+        const onRing = Math.abs(r - rad * 0.45) < 1.25;
         if (onV || onH || onRing) mask = 1;
       } else if (op.style === 'tech_chevron') {
-        const bar1 = Math.abs(Math.abs(dx) - (dy + rad * 0.55)) < 1.9 && dy > -rad * 0.65 && dy < rad * 0.25;
-        const bar2 = Math.abs(Math.abs(dx) - (dy - rad * 0.05)) < 1.9 && dy > -rad * 0.05 && dy < rad * 0.75;
-        const frame = Math.abs(Math.max(Math.abs(dx), Math.abs(dy)) - rad * 0.92) < 1.3;
+        const bar1 = Math.abs(Math.abs(dx) - (dy + rad * 0.55)) < 1.7 && dy > -rad * 0.65 && dy < rad * 0.25;
+        const bar2 = Math.abs(Math.abs(dx) - (dy - rad * 0.05)) < 1.7 && dy > -rad * 0.05 && dy < rad * 0.75;
+        const frame = Math.abs(Math.max(Math.abs(dx), Math.abs(dy)) - rad * 0.92) < 1.2;
         if (bar1 || bar2 || frame) mask = 1;
       } else if (op.style === 'hazard_diamond') {
         const man = Math.abs(dx) + Math.abs(dy);
-        if (Math.abs(man - rad) < 1.6) mask = 1;
-        else if (Math.abs(dx) <= 1.2 && dy >= -rad * 0.5 && dy <= rad * 0.15) mask = 1;
-        else if (Math.hypot(dx, dy - rad * 0.42) <= 1.6) mask = 1;
+        if (Math.abs(man - rad) < 1.4) mask = 1;
+        else if (Math.abs(dx) <= 1.1 && dy >= -rad * 0.5 && dy <= rad * 0.15) mask = 1;
+        else if (Math.hypot(dx, dy - rad * 0.42) <= 1.4) mask = 1;
       } else {
-        // Stylized skull relief
         const cranium = Math.hypot(dx, dy + rad * 0.15) < rad * 0.78;
         const jaw = Math.abs(dx) < rad * 0.42 && dy >= 0 && dy < rad * 0.78;
-        const eyeL = Math.hypot(dx + rad * 0.28, dy + rad * 0.05) < rad * 0.22;
-        const eyeR = Math.hypot(dx - rad * 0.28, dy + rad * 0.05) < rad * 0.22;
+        const eyeL = Math.hypot(dx + rad * 0.28, dy + rad * 0.05) < rad * 0.21;
+        const eyeR = Math.hypot(dx - rad * 0.28, dy + rad * 0.05) < rad * 0.21;
         const nose = Math.abs(dx) < rad * 0.11 && dy > rad * 0.14 && dy < rad * 0.34;
         const tooth = dy > rad * 0.45 && dy < rad * 0.74 && Math.abs(dx) < rad * 0.34 && (Math.round(dx) & 1) === 0;
         if ((cranium || jaw) && !eyeL && !eyeR && !nose && !tooth) {
-          mask = 0.9;
+          mask = 0.85;
         } else if (eyeL || eyeR) {
-          // Deep dark or glowing eyes
           const x = cx + dx;
           const y = cy + dy;
           if (glowColor) {
-            s.blendPixel(x, y, glowColor[0], glowColor[1], glowColor[2], 0.95, 0.2, 'replace', 0.2);
-            s.addEmissive(x, y, glowColor[0], glowColor[1], glowColor[2], 0.85);
+            s.blendPixel(x, y, glowColor[0], glowColor[1], glowColor[2], 0.9, 0.24, 'replace', 0.5);
+            s.addEmissive(x, y, glowColor[0], glowColor[1], glowColor[2], 0.55);
           } else {
-            s.blendPixel(x, y, 12, 8, 8, 0.92, 0.12, 'replace', 0.9);
+            s.blendPixel(x, y, 12, 10, 10, 0.9, 0.2, 'replace', 0.95);
           }
           continue;
         }
@@ -1259,13 +1306,18 @@ function execEmblemRelief(s: Surface, op: OpEmblemRelief): void {
       if (mask > 0.1) {
         const x = cx + dx;
         const y = cy + dy;
+        // Weathering erosion breaks up carved stencils/reliefs so they look ancient
+        const erode = periodicFbm(s.wrapX(x) / w, s.wrapY(y) / h, 10, 10, 2, 0.5, op.seed + 31);
+        const eff = mask * clamp01((erode - 0.18) * 1.45);
+        if (eff <= 0.05) continue;
+
         if (op.carved) {
-          s.blendPixel(x, y, er, eg, eb, 0.78 * mask, -0.24 * mask, 'add', 0.85);
+          s.blendPixel(x, y, er, eg, eb, 0.68 * eff, -0.16 * eff, 'add', 0.9);
           if (glowColor) {
-            s.addEmissive(x, y, glowColor[0], glowColor[1], glowColor[2], 0.72 * mask);
+            s.addEmissive(x, y, glowColor[0], glowColor[1], glowColor[2], 0.42 * eff);
           }
         } else {
-          s.blendPixel(x, y, er, eg, eb, 0.9 * mask, 0.22 * mask, 'add', 0.55);
+          s.blendPixel(x, y, er, eg, eb, 0.78 * eff, 0.14 * eff, 'add', 0.75);
         }
       }
     }
@@ -1279,30 +1331,29 @@ function execCableDroop(s: Surface, op: OpCableDroop): void {
   const count = Math.max(1, op.count);
 
   for (let c = 0; c < count; c++) {
-    const yBasePx = op.yBase * h + (c - (count - 1) * 0.5) * (op.thicknessPx + 1.5);
+    const yBasePx = op.yBase * h + (c - (count - 1) * 0.5) * (op.thicknessPx + 1.4);
     const sagPx = op.sag * h * rng.float(0.75, 1.3);
     const phase = rng.float(0, Math.PI * 2);
     const freq = rng.pick([1, 2]);
-    const halfT = Math.max(0.8, op.thicknessPx * 0.5);
-    const tone = rng.float(0.28, 0.56);
+    const halfT = Math.max(0.7, op.thicknessPx * 0.45);
+    const tone = rng.float(0.24, 0.48);
     const [cr, cg, cb] = sampleRamp(op.ramp, tone);
 
     for (let x = 0; x < w; x++) {
       const u = x / w;
-      // Strictly periodic droop curve: matches seamlessly at x=0 and x=w
       const yc = yBasePx + sagPx * (0.5 - 0.5 * Math.cos(u * Math.PI * 2 * freq + phase));
       const yMin = Math.floor(yc - halfT - 1);
-      const yMax = Math.ceil(yc + halfT + 3);
+      const yMax = Math.ceil(yc + halfT + 2);
 
       for (let y = yMin; y <= yMax; y++) {
         const dy = y - yc;
         if (Math.abs(dy) <= halfT) {
           const cyl = Math.sqrt(Math.max(0, 1 - (dy / (halfT + 0.2)) ** 2));
-          const shade = 0.65 + 0.5 * cyl;
-          s.blendPixel(x, y, cr * shade, cg * shade, cb * shade, 1, clamp01(0.68 + cyl * 0.18), 'replace', 0.45);
+          const shade = 0.72 + 0.36 * cyl;
+          s.blendPixel(x, y, cr * shade, cg * shade, cb * shade, 1, clamp01(0.62 + cyl * 0.12), 'replace', 0.65);
           s.dampenEmissive(x, y, 0.1);
-        } else if (dy > halfT && dy <= halfT + 2.5) {
-          s.multiplyColor(x, y, 0.62, 0.62, 0.62);
+        } else if (dy > halfT && dy <= halfT + 2.0) {
+          s.multiplyColor(x, y, 0.72, 0.72, 0.72);
         }
       }
     }
@@ -1318,13 +1369,13 @@ function execRivetLine(s: Surface, op: OpRivetLine): void {
   const count = Math.max(2, Math.round(op.count));
   const step = length / count;
   const posPx = Math.round(op.pos * span);
-  const [rr, rg, rb] = sampleRamp(op.ramp, 0.72);
+  const [rr, rg, rb] = sampleRamp(op.ramp, 0.62);
 
   for (let k = 0; k < count; k++) {
     const l = Math.round((k + 0.5) * step);
     const x = isHoriz ? l : posPx;
     const y = isHoriz ? posPx : l;
-    s.drawRivet(x, y, op.radiusPx, rr, rg, rb, 0.15, 0.32);
+    s.drawRivet(x, y, Math.min(1.4, op.radiusPx), rr, rg, rb, 0.09, 0.58);
   }
 }
 
@@ -1339,14 +1390,16 @@ function execSurfaceGrain(s: Surface, op: OpSurfaceGrain): void {
     const v = y / h;
     for (let x = 0; x < w; x++) {
       const u = x / w;
-      const n = periodicFbm(u, v, op.scaleX, op.scaleY, op.octaves, 0.55, op.seed);
-      const delta = (n - 0.5) * 2;
+      const macro = periodicFbm(u, v, 2, Math.max(2, Math.round((2 * h) / w)), 3, 0.55, op.seed + 37);
+      const n = periodicFbm(u, v, op.scaleX, op.scaleY, op.octaves, 0.58, op.seed);
+      const grit = fineGrit(x, y, w, h, op.seed + 109);
+      const delta = (n - 0.5) * 1.4 + (macro - 0.5) * 0.9 + grit * 0.85;
       const i = y * w + x;
       const mul = 1 + delta * op.colorStrength;
       s.r[i] = clamp255(s.r[i] * mul);
       s.g[i] = clamp255(s.g[i] * mul);
       s.b[i] = clamp255(s.b[i] * mul);
-      s.h[i] = clamp01(s.h[i] + delta * op.heightStrength);
+      s.h[i] = clamp01(s.h[i] + ((n - 0.5) * 1.5 + grit * 0.7) * op.heightStrength);
     }
   }
 }
@@ -1364,15 +1417,14 @@ function execCracks(s: Surface, op: OpCracks): void {
       const wv = modFloat(v + warpY, 1);
 
       const cell = periodicWorley(wu, wv, op.scaleX, op.scaleY, 0.92, op.seed + 53);
-      // Mask cracks to localized clusters so they feel architectural rather than uniform webbing
       const cluster = periodicFbm(u, v, 2, Math.max(2, Math.round((2 * h) / w)), 2, 0.5, op.seed + 101);
-      const threshold = 0.045 * op.density * (0.4 + cluster * 1.1);
+      const threshold = 0.036 * op.density * (0.35 + cluster * 1.1);
 
       if (cell.edge < threshold) {
         const strength = clamp01(1 - cell.edge / Math.max(1e-4, threshold));
         const i = y * w + x;
-        s.h[i] = clamp01(s.h[i] - strength * op.depth);
-        const dark = 1 - strength * 0.65;
+        s.h[i] = clamp01(s.h[i] - strength * op.depth * 0.72);
+        const dark = 1 - strength * 0.52;
         s.r[i] *= dark;
         s.g[i] *= dark;
         s.b[i] *= dark;
@@ -1397,26 +1449,29 @@ function execGrimeDrips(s: Surface, op: OpGrimeDrips): void {
           ? op.originY * h + rng.float(-2, 3)
           : rng.float(0, h);
     const lenPx = Math.max(6, op.maxLength * h * rng.float(0.3, 1.0));
-    const baseRadius = rng.float(0.8, 2.3);
-    const wobbleFreq = rng.float(0.08, 0.22);
+    // Thinner, more realistic weeping streaks rather than thick painted drips
+    const baseRadius = rng.float(0.55, 1.55);
+    const wobbleFreq = rng.float(0.09, 0.24);
     const wobblePhase = rng.float(0, Math.PI * 2);
 
     for (let step = 0; step < lenPx; step++) {
       const t = step / lenPx;
-      const rad = Math.max(0.5, baseRadius * (1 - t * 0.65));
-      const xCenter = startX + Math.sin(step * wobbleFreq + wobblePhase) * 0.9;
+      const rad = Math.max(0.45, baseRadius * (1 - t * 0.72));
+      const xCenter = startX + Math.sin(step * wobbleFreq + wobblePhase) * 0.85;
       const y = Math.round(startY + step);
-      const fade = (1 - t * t) * op.opacity;
+      const fade = Math.pow(1 - t, 1.35) * op.opacity * 0.85;
 
       for (let dx = -Math.ceil(rad); dx <= Math.ceil(rad); dx++) {
         const x = Math.round(xCenter + dx);
-        const dist = Math.abs(dx) / (rad + 0.5);
+        const dist = Math.abs(dx) / (rad + 0.45);
         if (dist > 1) continue;
-        const a = fade * (1 - dist * 0.7);
-        const [gr, gg, gb] = sampleRamp(op.ramp, clamp01(0.28 + (1 - t) * 0.38));
-        s.blendPixel(x, y, gr, gg, gb, a, op.emissive ? 0.04 : -0.02, 'add', op.emissive ? 0.25 : 0.75);
+        const grit = 0.75 + 0.5 * hash2i(s.wrapX(x), s.wrapY(y), op.seed + k * 17);
+        const a = clamp01(fade * (1 - dist * 0.75) * grit);
+        const [gr, gg, gb] = sampleRamp(op.ramp, clamp01(0.2 + (1 - t) * 0.34));
+        s.blendPixel(x, y, gr, gg, gb, a, op.emissive ? 0.015 : -0.01, 'add', op.emissive ? 0.5 : 0.85);
         if (op.emissive) {
-          s.addEmissive(x, y, gr, gg, gb, a * 0.65);
+          // Restrained eerie seepage rather than neon highlighter streaks
+          s.addEmissive(x, y, gr, gg, gb, a * 0.32);
         }
       }
     }
@@ -1432,16 +1487,17 @@ function execCorrosionStain(s: Surface, op: OpCorrosionStain): void {
     const v = y / h;
     for (let x = 0; x < w; x++) {
       const u = x / w;
-      const n = periodicFbm(u, v, op.scaleX, op.scaleY, 4, 0.58, op.seed);
+      const n = periodicFbm(u, v, op.scaleX, op.scaleY, 4, 0.6, op.seed);
       const detail = periodicValueNoise(u, v, op.scaleX * 4, op.scaleY * 4, op.seed + 83);
-      const vMask = n * 0.82 + detail * 0.18;
+      const grit = fineGrit(x, y, w, h, op.seed + 157);
+      const vMask = n * 0.78 + detail * 0.22;
       if (vMask > threshold) {
         const t = clamp01((vMask - threshold) / Math.max(0.05, 1 - threshold));
-        const a = Math.pow(t, 0.75) * op.opacity;
-        const [sr, sg, sb] = sampleRamp(op.ramp, clamp01(0.25 + detail * 0.45 + t * 0.2));
-        s.blendPixel(x, y, sr, sg, sb, a, op.heightOffset * t, 'add', op.emissive ? 0.28 : 0.88);
+        const a = Math.pow(t, 0.85) * op.opacity * 0.85;
+        const [sr, sg, sb] = sampleRamp(op.ramp, clamp01(0.2 + detail * 0.38 + t * 0.16 + grit * 0.14));
+        s.blendPixel(x, y, sr, sg, sb, a, op.heightOffset * t * 0.6, 'add', op.emissive ? 0.5 : 0.92);
         if (op.emissive) {
-          s.addEmissive(x, y, sr, sg, sb, a * 0.65);
+          s.addEmissive(x, y, sr, sg, sb, a * 0.28);
         }
       }
     }
@@ -1460,14 +1516,13 @@ function execScratches(s: Surface, op: OpScratches): void {
     const len = Math.max(3, Math.round(op.lengthPx * rng.float(0.4, 1.3)));
 
     for (let step = 0; step < len; step++) {
-      const fade = Math.sin((step / len) * Math.PI) * op.intensity;
+      const fade = Math.sin((step / len) * Math.PI) * op.intensity * 0.75;
       const i = s.idx(Math.round(x), Math.round(y));
-      // Scratches expose slightly brighter metal/stone below and carve a micro-groove
-      s.r[i] = clamp255(s.r[i] + 54 * fade);
-      s.g[i] = clamp255(s.g[i] + 54 * fade);
-      s.b[i] = clamp255(s.b[i] + 54 * fade);
-      s.h[i] = clamp01(s.h[i] - 0.08 * fade);
-      s.rough[i] = Math.max(0.2, s.rough[i] - 0.25 * fade);
+      s.r[i] = clamp255(s.r[i] + 34 * fade);
+      s.g[i] = clamp255(s.g[i] + 34 * fade);
+      s.b[i] = clamp255(s.b[i] + 34 * fade);
+      s.h[i] = clamp01(s.h[i] - 0.05 * fade);
+      s.rough[i] = Math.max(0.35, s.rough[i] - 0.18 * fade);
 
       angle += rng.float(-0.22, 0.22);
       x += Math.cos(angle);
@@ -1477,14 +1532,14 @@ function execScratches(s: Surface, op: OpScratches): void {
 }
 
 /**
- * Bakes directional lighting, crevice ambient occlusion, specular highlights,
- * and toroidal emissive bloom from the surface height & emissive buffers.
+ * Gritty, photographic directional lighting pass:
+ * subtle relief shading, restrained crevice AO (no heavy black outlines),
+ * dampened matte specular, and soft emissive bloom.
  */
 function execBakeLighting(s: Surface, op: OpBakeLighting): void {
   const w = s.width;
   const h = s.height;
 
-  // Compute light direction vector (screen space: +x right, +y down, +z out of wall)
   const rad = (op.lightAngleDeg * Math.PI) / 180;
   const elev = clamp01(op.lightElevation);
   const horiz = Math.sqrt(Math.max(0.05, 1 - elev * elev));
@@ -1492,7 +1547,6 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
   const ly = Math.sin(rad) * horiz;
   const lz = elev;
 
-  // Half-vector for Blinn-Phong specular (viewer straight ahead: 0, 0, 1)
   const hx = lx;
   const hy = ly;
   const hz = lz + 1;
@@ -1501,7 +1555,6 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
   const nhy = hy / hLen;
   const nhz = hz / hLen;
 
-  // Separable wrapped bloom pass on emissive channel
   const bloomR = new Float32Array(s.size);
   const bloomG = new Float32Array(s.size);
   const bloomB = new Float32Array(s.size);
@@ -1513,7 +1566,6 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
     const kernel = [0.06, 0.12, 0.18, 0.28, 0.18, 0.12, 0.06];
     const halfK = 3;
 
-    // Horizontal blur (wrapped)
     for (let y = 0; y < h; y++) {
       const rowOff = y * w;
       for (let x = 0; x < w; x++) {
@@ -1532,7 +1584,6 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
         tmpB[rowOff + x] = sb;
       }
     }
-    // Vertical blur (wrapped)
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         let sr = 0;
@@ -1563,7 +1614,6 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
       const xp1 = s.wrapX(x + 1);
       const i = y0 + x;
 
-      // Toroidal Sobel gradient of heightmap
       const hTL = s.h[ym1 + xm1];
       const hT = s.h[ym1 + x];
       const hTR = s.h[ym1 + xp1];
@@ -1585,10 +1635,9 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
       ny /= nLen;
       nz /= nLen;
 
-      // Diffuse Lambertian lighting
       const ndl = Math.max(0, nx * lx + ny * ly + nz * lz);
 
-      // Crevice ambient occlusion: compare center height to local neighborhood average
+      // Gentle crevice darkening without comic-book black halos
       const avgNear = (hTL + hT + hTR + hL + hR + hBL + hB + hBR) * 0.125;
       const xm2 = s.wrapX(x - 2);
       const xp2 = s.wrapX(x + 2);
@@ -1596,21 +1645,22 @@ function execBakeLighting(s: Surface, op: OpBakeLighting): void {
       const yp2 = s.wrapY(y + 2) * w;
       const avgFar = (s.h[ym2 + x] + s.h[yp2 + x] + s.h[y0 + xm2] + s.h[y0 + xp2]) * 0.25;
       const cavity = Math.max(0, (avgNear * 0.65 + avgFar * 0.35) - hC);
-      const ao = clamp01(1 - cavity * op.aoStrength * 4.5);
+      const ao = clamp01(1 - cavity * op.aoStrength * 2.8);
 
-      // Blinn-Phong specular modulated by roughness
+      // Matte industrial specular: only worn metal catches a subtle glint
       const rough = clamp01(s.rough[i]);
-      const shininess = 4 + (1 - rough) * 28;
+      const shininess = 8 + (1 - rough) * 26;
       const ndh = Math.max(0, nx * nhx + ny * nhy + nz * nhz);
-      const spec = Math.pow(ndh, shininess) * (1 - rough) * 0.55 * ao;
+      const spec = Math.pow(ndh, shininess) * Math.max(0, 0.72 - rough) * 0.42 * ao;
 
-      const light = (op.ambient + (1 - op.ambient) * (0.35 + ndl * 0.92)) * ao;
+      // Grounded dark exposure curve
+      const light = (op.ambient + (1 - op.ambient) * (0.34 + ndl * 0.76)) * ao;
 
-      // Apply contrast curve + lighting + specular + emissive + bloom
       const applyChannel = (base: number, em: number, bl: number): number => {
-        const lit = base * light + spec * 190;
-        const contrasted = (lit - 128) * op.contrast + 128;
-        return clamp255(contrasted + em * 0.95 + bl * op.bloomStrength);
+        const lit = base * light + spec * 78;
+        // Pivoted slightly below mid-gray (96) to keep moody Doom shadows deep without clipping highlights
+        const contrasted = (lit - 96) * op.contrast + 92;
+        return clamp255(contrasted + em * 0.8 + bl * op.bloomStrength);
       };
 
       s.r[i] = applyChannel(s.r[i], s.emR[i], bloomR[i]);

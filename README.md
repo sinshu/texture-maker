@@ -2,6 +2,8 @@
 
 DOS Doom (1993) 風のシームレスなプロシージャル・テクスチャを無限に自動生成する Web ツール＆エンジンです。
 
+- **Live Demo (GitHub Pages)**: https://sinshu.github.io/texture-maker/
+
 テクスチャをピクセル画像として保持するのではなく、**決定論的な生成命令列（`TextureProgram` JSON）** を自動構築し、トーラス空間インタープリタで実行して毎回ビット単位で同一のテクスチャを合成します。
 
 ## 主な特徴

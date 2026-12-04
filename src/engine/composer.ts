@@ -51,12 +51,12 @@ function defaultLighting(rng: SeededRng, overrides: Partial<OpBakeLighting> = {}
   return {
     op: 'bake_lighting',
     lightAngleDeg: rng.float(-132, -108), // Classic Doom top-left illumination
-    lightElevation: rng.float(0.56, 0.72),
-    bumpStrength: rng.float(2.2, 3.3),
-    aoStrength: rng.float(0.65, 1.05),
-    ambient: rng.float(0.24, 0.34),
-    contrast: rng.float(1.06, 1.22),
-    bloomStrength: rng.float(0.42, 0.68),
+    lightElevation: rng.float(0.54, 0.68),
+    bumpStrength: rng.float(1.45, 2.2),
+    aoStrength: rng.float(0.45, 0.72),
+    ambient: rng.float(0.18, 0.26),
+    contrast: rng.float(1.04, 1.15),
+    bloomStrength: rng.float(0.22, 0.38),
     ...overrides,
   };
 }
@@ -65,12 +65,24 @@ function defaultQuantize(rng: SeededRng, preset?: PalettePreset): OpQuantizePale
   return {
     op: 'quantize_palette',
     preset: preset ?? rng.weightedPick([
-      { item: 'doom' as PalettePreset, weight: 72 },
-      { item: 'quake' as PalettePreset, weight: 12 },
-      { item: 'heretic' as PalettePreset, weight: 8 },
-      { item: 'crt_industrial' as PalettePreset, weight: 8 },
+      { item: 'doom' as PalettePreset, weight: 76 },
+      { item: 'quake' as PalettePreset, weight: 14 },
+      { item: 'heretic' as PalettePreset, weight: 5 },
+      { item: 'crt_industrial' as PalettePreset, weight: 5 },
     ]),
-    ditherStrength: rng.float(14, 24),
+    ditherStrength: rng.float(14, 22),
+  };
+}
+
+function finalPhotoGrain(rng: SeededRng, w: number, h: number, strength = 0.14): TextureOp {
+  return {
+    op: 'surface_grain',
+    colorStrength: rng.float(strength * 0.8, strength * 1.25),
+    heightStrength: rng.float(0.025, 0.05),
+    scaleX: Math.max(8, w >> 2),
+    scaleY: Math.max(8, h >> 2),
+    octaves: 3,
+    seed: rng.nextSeed(),
   };
 }
 
@@ -102,20 +114,20 @@ function composeBrickFortress(
     rows: evenRows,
     cols,
     stagger: 0.5,
-    mortarPx: rng.float(1.4, 2.2),
-    bevelPx: rng.float(1.5, 2.5),
-    colorJitter: rng.float(0.16, 0.32),
-    heightJitter: rng.float(0.06, 0.14),
-    chipStrength: rng.float(0.35, 0.9),
-    roughness: rng.float(0.76, 0.9),
+    mortarPx: rng.float(1.0, 1.55),
+    bevelPx: rng.float(1.0, 1.6),
+    colorJitter: rng.float(0.14, 0.28),
+    heightJitter: rng.float(0.05, 0.11),
+    chipStrength: rng.float(0.45, 0.95),
+    roughness: rng.float(0.84, 0.94),
     seed: rng.nextSeed(),
   });
   parts.push(brickRamp.replace('_', ' '));
 
   // Optional top/bottom architectural stone or iron trim
-  if (rng.chance(0.75)) {
+  if (rng.chance(0.72)) {
     const trimRamp = rng.pick<MaterialRampId>(['stone_gray', 'metal_dark', 'metal_rust', 'stone_warm']);
-    const thick = tall ? rng.float(0.06, 0.09) : rng.float(0.09, 0.13);
+    const thick = tall ? rng.float(0.055, 0.085) : rng.float(0.085, 0.12);
     const style = rng.pick<'bevel' | 'ridged' | 'riveted'>(['bevel', 'ridged', 'riveted']);
     ops.push({
       op: 'trim_band',
@@ -127,7 +139,7 @@ function composeBrickFortress(
       rivetCount: style === 'riveted' ? Math.max(4, Math.round(w / 14)) : 0,
       seed: rng.nextSeed(),
     });
-    if (rng.chance(0.75)) {
+    if (rng.chance(0.72)) {
       ops.push({
         op: 'trim_band',
         orientation: 'horizontal',
@@ -143,33 +155,33 @@ function composeBrickFortress(
   }
 
   let tag = 'WLL';
-  // Primary feature: barred window(s) — signature Doom castle/prison look!
   const feature = rng.weightedPick([
-    { item: 'window', weight: 58 },
-    { item: 'vent_pipe', weight: 22 },
-    { item: 'emblem_window', weight: 20 },
+    { item: 'window', weight: 50 },
+    { item: 'vent_pipe', weight: 28 },
+    { item: 'emblem_window', weight: 22 },
   ]);
 
   if (feature === 'window' || feature === 'emblem_window') {
     tag = 'WND';
     const shape = rng.weightedPick([
-      { item: 'arch' as const, weight: 48 },
-      { item: 'rect' as const, weight: 42 },
-      { item: 'oct' as const, weight: 10 },
+      { item: 'arch' as const, weight: 46 },
+      { item: 'rect' as const, weight: 46 },
+      { item: 'oct' as const, weight: 8 },
     ]);
+    // Heavily favor grim dark interiors with occasional dim eerie backlighting
     const interior = rng.weightedPick([
-      { item: 'dark_void' as const, weight: 42 },
-      { item: 'glow_amber' as const, weight: 24 },
-      { item: 'glow_red' as const, weight: 12 },
-      { item: 'glow_green' as const, weight: 10 },
-      { item: 'stained' as const, weight: 12 },
+      { item: 'dark_void' as const, weight: 64 },
+      { item: 'glow_amber' as const, weight: 16 },
+      { item: 'glow_red' as const, weight: 8 },
+      { item: 'glow_green' as const, weight: 6 },
+      { item: 'stained' as const, weight: 6 },
     ]);
     const frameRamp = rng.pick<MaterialRampId>(['stone_gray', 'metal_dark', 'stone_warm', 'metal_rust']);
     const barRamp = rng.pick<MaterialRampId>(['metal_dark', 'metal_rust', 'metal_steel']);
 
     const winCount = wide && rng.chance(0.55) ? 2 : 1;
-    const winW = winCount === 2 ? rng.float(0.28, 0.34) : rng.float(0.46, 0.62);
-    const winH = tall ? rng.float(0.36, 0.48) : rng.float(0.48, 0.62);
+    const winW = winCount === 2 ? rng.float(0.28, 0.34) : rng.float(0.44, 0.58);
+    const winH = tall ? rng.float(0.34, 0.45) : rng.float(0.46, 0.58);
     const cy = tall ? rng.float(0.36, 0.46) : 0.5;
     const barsX = rng.int(2, 4);
     const barsY = rng.int(1, 3);
@@ -185,7 +197,7 @@ function composeBrickFortress(
         shape,
         frameRamp,
         barRamp,
-        framePx: Math.max(2, Math.round(Math.min(w, h) * 0.055)),
+        framePx: Math.max(2, Math.round(Math.min(w, h) * 0.05)),
         barsX,
         barsY,
         interior,
@@ -195,15 +207,14 @@ function composeBrickFortress(
     }
     parts.push(`${shape} grated window`);
 
-    // On tall walls, add a secondary lower architectural detail under the window
-    if (tall && rng.chance(0.65)) {
-      if (feature === 'emblem_window' || rng.chance(0.4)) {
+    if (tall && rng.chance(0.62)) {
+      if (feature === 'emblem_window' || rng.chance(0.45)) {
         ops.push({
           op: 'vent_grate',
           cx: 0.5,
           cy: 0.79,
-          w: rng.float(0.42, 0.6),
-          h: rng.float(0.12, 0.17),
+          w: rng.float(0.42, 0.58),
+          h: rng.float(0.11, 0.16),
           frameRamp: 'metal_dark',
           slatRamp: 'metal_rust',
           style: rng.pick(['louvers_h', 'mesh', 'slots']),
@@ -216,7 +227,7 @@ function composeBrickFortress(
           op: 'pipe_run',
           orientation: 'horizontal',
           pos: rng.float(0.74, 0.84),
-          radiusPx: rng.float(3, 4.8),
+          radiusPx: rng.float(2.8, 4.4),
           ramp: rng.pick(['metal_rust', 'metal_steel', 'metal_bronze']),
           ringRamp: 'metal_dark',
           rings: Math.max(2, Math.round(w / 32)),
@@ -232,8 +243,8 @@ function composeBrickFortress(
       op: 'vent_grate',
       cx: 0.5,
       cy: tall ? 0.4 : 0.5,
-      w: rng.float(0.5, 0.68),
-      h: tall ? rng.float(0.24, 0.34) : rng.float(0.44, 0.58),
+      w: rng.float(0.46, 0.64),
+      h: tall ? rng.float(0.22, 0.32) : rng.float(0.42, 0.54),
       frameRamp: rng.pick(['metal_dark', 'metal_rust', 'stone_gray']),
       slatRamp: rng.pick(['metal_steel', 'metal_rust']),
       style: rng.pick(['mesh', 'louvers_h', 'slots']),
@@ -244,7 +255,7 @@ function composeBrickFortress(
       op: 'pipe_run',
       orientation: rng.pick(['horizontal', 'vertical']),
       pos: rng.pick([0.18, 0.82]),
-      radiusPx: rng.float(3, 5),
+      radiusPx: rng.float(2.8, 4.5),
       ramp: rng.pick(['metal_rust', 'metal_bronze', 'metal_steel']),
       ringRamp: 'metal_dark',
       rings: 2,
@@ -254,25 +265,23 @@ function composeBrickFortress(
     parts.push('grate & pipe');
   }
 
-  // Optional drooping cables or chains
-  if (rng.chance(0.28)) {
+  if (rng.chance(0.26)) {
     ops.push({
       op: 'cable_droop',
       yBase: tall ? 0.14 : 0.2,
-      sag: rng.float(0.06, 0.12),
+      sag: rng.float(0.05, 0.11),
       count: rng.int(1, 2),
       ramp: 'metal_dark',
-      thicknessPx: rng.float(1.4, 2.2),
+      thicknessPx: rng.float(1.3, 2.0),
       seed: rng.nextSeed(),
     });
   }
 
-  // Weathering: cracks + moss/grime/blood drips
-  if (rng.chance(0.7)) {
+  if (rng.chance(0.78)) {
     ops.push({
       op: 'cracks',
-      density: rng.float(0.6, 1.2),
-      depth: rng.float(0.2, 0.34),
+      density: rng.float(0.7, 1.25),
+      depth: rng.float(0.18, 0.3),
       scaleX: Math.max(2, Math.round(w / 24)),
       scaleY: Math.max(2, Math.round(h / 24)),
       seed: rng.nextSeed(),
@@ -280,10 +289,10 @@ function composeBrickFortress(
   }
 
   const stainType = rng.weightedPick([
-    { item: 'moss', weight: 36 },
-    { item: 'soot', weight: 34 },
-    { item: 'blood', weight: 16 },
-    { item: 'slime', weight: 14 },
+    { item: 'soot', weight: 46 },
+    { item: 'moss', weight: 28 },
+    { item: 'blood', weight: 18 },
+    { item: 'slime', weight: 8 },
   ]);
   if (stainType === 'moss') {
     ops.push({
@@ -292,8 +301,8 @@ function composeBrickFortress(
       coverage: rng.float(0.24, 0.42),
       scaleX: 4,
       scaleY: Math.max(4, Math.round((4 * h) / w)),
-      opacity: rng.float(0.45, 0.72),
-      heightOffset: 0.04,
+      opacity: rng.float(0.4, 0.65),
+      heightOffset: 0.03,
       emissive: false,
       seed: rng.nextSeed(),
     });
@@ -304,12 +313,12 @@ function composeBrickFortress(
       origin: 'band',
       originY: tall ? 0.6 : 0.72,
       count: rng.int(8, 16),
-      maxLength: rng.float(0.22, 0.42),
-      opacity: rng.float(0.55, 0.85),
+      maxLength: rng.float(0.22, 0.4),
+      opacity: rng.float(0.5, 0.78),
       emissive: false,
       seed: rng.nextSeed(),
     });
-    parts.push('blood drips');
+    parts.push('dried blood');
   } else if (stainType === 'slime') {
     ops.push({
       op: 'grime_drips',
@@ -317,35 +326,27 @@ function composeBrickFortress(
       origin: 'band',
       originY: tall ? 0.62 : 0.72,
       count: rng.int(6, 12),
-      maxLength: rng.float(0.22, 0.38),
-      opacity: 0.7,
+      maxLength: rng.float(0.2, 0.36),
+      opacity: 0.6,
       emissive: true,
       seed: rng.nextSeed(),
     });
-    parts.push('nukage leak');
+    parts.push('sewage leak');
   } else {
     ops.push({
       op: 'grime_drips',
       ramp: 'metal_dark',
       origin: 'top',
       originY: 0,
-      count: rng.int(8, 18),
-      maxLength: rng.float(0.2, 0.48),
-      opacity: rng.float(0.3, 0.55),
+      count: rng.int(10, 20),
+      maxLength: rng.float(0.22, 0.5),
+      opacity: rng.float(0.32, 0.56),
       emissive: false,
       seed: rng.nextSeed(),
     });
   }
 
-  ops.push({
-    op: 'surface_grain',
-    colorStrength: rng.float(0.08, 0.16),
-    heightStrength: rng.float(0.03, 0.06),
-    scaleX: Math.max(8, w >> 2),
-    scaleY: Math.max(8, h >> 2),
-    octaves: 3,
-    seed: rng.nextSeed(),
-  });
+  ops.push(finalPhotoGrain(rng, w, h, 0.16));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
 
@@ -353,8 +354,8 @@ function composeBrickFortress(
 }
 
 /**
- * Composes a UAC sci-fi tech wall (STARTAN / TEKWALL / COMPSTA vibe):
- * subdivided metal panels + CRT consoles, caged lights, hazard stripes, vents, cables.
+ * Composes a gritty UAC sci-fi tech wall (STARTAN / TEKWALL / COMPSTA vibe):
+ * weathered subdivided panels + dim CRT consoles, caged lights, vents, cables.
  */
 function composeTechBase(
   rng: SeededRng,
@@ -367,7 +368,7 @@ function composeTechBase(
   const parts: string[] = [];
 
   const mainRamp = rng.pick<MaterialRampId>(['metal_tan', 'metal_olive', 'metal_steel', 'metal_dark']);
-  const accentRamp = rng.pick<MaterialRampId>(['metal_steel', 'metal_dark', 'metal_bronze', 'tech_blue']);
+  const accentRamp = rng.pick<MaterialRampId>(['metal_steel', 'metal_dark', 'metal_bronze', 'metal_rust']);
 
   ops.push({
     op: 'base_tech_panels',
@@ -376,36 +377,36 @@ function composeTechBase(
     cols: Math.max(2, Math.round(w / 32)),
     rows: Math.max(2, Math.round(h / 32)),
     subdivideChance: rng.float(0.45, 0.78),
-    bevelPx: rng.float(1.5, 2.5),
-    seamPx: rng.int(1, 2),
-    panelJitter: rng.float(0.08, 0.18),
-    cornerBolts: rng.chance(0.7),
-    roughness: rng.float(0.36, 0.56),
+    bevelPx: rng.float(1.2, 1.8),
+    seamPx: 1,
+    panelJitter: rng.float(0.08, 0.16),
+    cornerBolts: rng.chance(0.72),
+    roughness: rng.float(0.58, 0.76),
     seed: rng.nextSeed(),
   });
   parts.push(`${mainRamp.replace('metal_', '')} tech panels`);
 
-  // Optional hazard stripe or riveted industrial divider band
+  // Industrial divider band (restrained hazard stripe frequency)
   if (rng.chance(0.72)) {
-    const isHazard = rng.chance(0.55);
+    const isHazard = rng.chance(0.32);
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
-      pos: tall ? rng.pick([0.1, 0.88, 0.62]) : rng.pick([0.12, 0.88]),
-      thickness: tall ? rng.float(0.06, 0.09) : rng.float(0.11, 0.16),
+      pos: tall ? rng.pick([0.08, 0.9, 0.62]) : rng.pick([0.1, 0.9]),
+      thickness: tall ? rng.float(0.055, 0.08) : rng.float(0.1, 0.14),
       ramp: 'metal_dark',
-      style: isHazard ? 'hazard' : 'riveted',
-      hazardRamp: rng.pick(['hazard_yellow', 'lava_orange']),
+      style: isHazard ? 'hazard' : rng.pick(['riveted', 'ridged']),
+      hazardRamp: rng.pick(['hazard_yellow', 'metal_rust']),
       rivetCount: isHazard ? 0 : Math.max(4, Math.round(w / 12)),
       seed: rng.nextSeed(),
     });
-    parts.push(isHazard ? 'hazard stripe' : 'riveted band');
+    parts.push(isHazard ? 'worn hazard band' : 'riveted seam');
   }
 
   const layout = rng.weightedPick([
-    { item: 'console', weight: 44 },
-    { item: 'light_vent', weight: 32 },
-    { item: 'oct_window', weight: 24 },
+    { item: 'console', weight: 38 },
+    { item: 'light_vent', weight: 34 },
+    { item: 'oct_window', weight: 28 },
   ]);
 
   let tag = 'PNL';
@@ -423,12 +424,12 @@ function composeTechBase(
       op: 'computer_console',
       cx: 0.5,
       cy: tall ? 0.36 : 0.48,
-      w: rng.float(0.54, 0.72),
-      h: tall ? rng.float(0.32, 0.42) : rng.float(0.52, 0.66),
+      w: rng.float(0.52, 0.68),
+      h: tall ? rng.float(0.3, 0.4) : rng.float(0.5, 0.62),
       casingRamp: 'metal_dark',
       screenRamp,
       screenMode,
-      ledCount: rng.int(4, 7),
+      ledCount: rng.int(4, 6),
       seed: rng.nextSeed(),
     });
     parts.push(`CRT ${screenMode}`);
@@ -439,7 +440,7 @@ function composeTechBase(
           op: 'vent_grate',
           cx: 0.5,
           cy: 0.75,
-          w: rng.float(0.48, 0.66),
+          w: rng.float(0.46, 0.64),
           h: 0.14,
           frameRamp: 'metal_steel',
           slatRamp: 'metal_dark',
@@ -454,35 +455,35 @@ function composeTechBase(
           sag: 0.08,
           count: rng.int(2, 3),
           ramp: rng.pick(['metal_dark', 'metal_rust']),
-          thicknessPx: 1.6,
+          thicknessPx: 1.5,
           seed: rng.nextSeed(),
         });
       }
     }
   } else if (layout === 'light_vent') {
     tag = 'LIT';
-    const glowRamp = rng.pick<MaterialRampId>(['tech_blue', 'hazard_yellow', 'slime_green', 'lava_orange']);
+    const glowRamp = rng.pick<MaterialRampId>(['tech_blue', 'hazard_yellow', 'lava_orange', 'stone_warm']);
     const verticalLight = tall && rng.chance(0.45);
     ops.push({
       op: 'light_fixture',
       cx: verticalLight ? rng.pick([0.24, 0.5, 0.76]) : 0.5,
       cy: tall ? (verticalLight ? 0.46 : 0.28) : 0.32,
-      w: verticalLight ? rng.float(0.16, 0.24) : rng.float(0.52, 0.72),
-      h: verticalLight ? rng.float(0.46, 0.64) : tall ? rng.float(0.1, 0.15) : rng.float(0.18, 0.24),
+      w: verticalLight ? rng.float(0.15, 0.22) : rng.float(0.48, 0.68),
+      h: verticalLight ? rng.float(0.44, 0.62) : tall ? rng.float(0.09, 0.13) : rng.float(0.16, 0.22),
       frameRamp: 'metal_dark',
       glowRamp,
-      caged: rng.chance(0.65),
-      intensity: rng.float(0.85, 1.15),
+      caged: rng.chance(0.75),
+      intensity: rng.float(0.65, 0.9),
       seed: rng.nextSeed(),
     });
-    parts.push('caged light');
+    parts.push('caged lamp');
 
     if (!verticalLight) {
       ops.push({
         op: 'vent_grate',
         cx: 0.5,
         cy: tall ? 0.66 : 0.7,
-        w: rng.float(0.48, 0.68),
+        w: rng.float(0.48, 0.66),
         h: tall ? 0.2 : 0.28,
         frameRamp: 'metal_dark',
         slatRamp: 'metal_steel',
@@ -496,7 +497,7 @@ function composeTechBase(
         op: 'pipe_run',
         orientation: 'vertical',
         pos: 0.82,
-        radiusPx: rng.float(3, 4.5),
+        radiusPx: rng.float(2.8, 4.2),
         ramp: 'metal_steel',
         ringRamp: 'metal_dark',
         rings: 3,
@@ -510,63 +511,77 @@ function composeTechBase(
       op: 'recessed_window',
       cx: 0.5,
       cy: tall ? 0.42 : 0.5,
-      w: rng.float(0.48, 0.64),
-      h: tall ? rng.float(0.32, 0.42) : rng.float(0.52, 0.64),
+      w: rng.float(0.46, 0.62),
+      h: tall ? rng.float(0.3, 0.4) : rng.float(0.5, 0.62),
       shape: 'oct',
       frameRamp: 'metal_steel',
       barRamp: 'metal_dark',
-      framePx: Math.max(3, Math.round(Math.min(w, h) * 0.06)),
+      framePx: Math.max(2, Math.round(Math.min(w, h) * 0.05)),
       barsX: rng.int(1, 3),
       barsY: rng.int(1, 2),
-      interior: rng.pick(['glow_blue', 'glow_amber', 'dark_void', 'glow_green']),
+      interior: rng.weightedPick([
+        { item: 'dark_void' as const, weight: 58 },
+        { item: 'glow_blue' as const, weight: 20 },
+        { item: 'glow_amber' as const, weight: 14 },
+        { item: 'glow_green' as const, weight: 8 },
+      ]),
       sill: false,
       seed: rng.nextSeed(),
     });
-    if (tall && rng.chance(0.6)) {
+    if (tall && rng.chance(0.55)) {
       ops.push({
         op: 'emblem_relief',
         cx: 0.5,
         cy: 0.76,
         radius: 0.16,
         style: rng.pick(['tech_chevron', 'hazard_diamond']),
-        ramp: rng.pick(['hazard_yellow', 'metal_steel']),
+        ramp: rng.pick(['metal_steel', 'hazard_yellow']),
         carved: false,
         seed: rng.nextSeed(),
       });
     }
-    parts.push('octagonal viewport');
+    parts.push('armored viewport');
   }
 
-  // Scratches + subtle oil drips or rust spots
   ops.push({
-    op: 'scratches',
-    count: rng.int(10, 24),
-    lengthPx: rng.float(6, 16),
-    intensity: rng.float(0.25, 0.55),
+    op: 'corrosion_stain',
+    ramp: 'metal_rust',
+    coverage: rng.float(0.18, 0.34),
+    scaleX: 4,
+    scaleY: Math.max(4, Math.round((4 * h) / w)),
+    opacity: rng.float(0.32, 0.55),
+    heightOffset: 0.02,
+    emissive: false,
     seed: rng.nextSeed(),
   });
-  if (rng.chance(0.65)) {
-    ops.push({
-      op: 'grime_drips',
-      ramp: rng.pick(['metal_dark', 'metal_rust']),
-      origin: 'top',
-      originY: 0,
-      count: rng.int(6, 14),
-      maxLength: rng.float(0.18, 0.36),
-      opacity: rng.float(0.28, 0.5),
-      emissive: false,
-      seed: rng.nextSeed(),
-    });
-  }
-  ops.push(defaultLighting(rng, { bumpStrength: rng.float(2.4, 3.4) }));
+  ops.push({
+    op: 'scratches',
+    count: rng.int(12, 24),
+    lengthPx: rng.float(6, 15),
+    intensity: rng.float(0.22, 0.45),
+    seed: rng.nextSeed(),
+  });
+  ops.push({
+    op: 'grime_drips',
+    ramp: rng.pick(['metal_dark', 'metal_rust']),
+    origin: 'top',
+    originY: 0,
+    count: rng.int(8, 16),
+    maxLength: rng.float(0.2, 0.4),
+    opacity: rng.float(0.32, 0.55),
+    emissive: false,
+    seed: rng.nextSeed(),
+  });
+  ops.push(finalPhotoGrain(rng, w, h, 0.14));
+  ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
 
   return { ops, tag, summary: parts.join(' + ') };
 }
 
 /**
- * Composes classic Doom green marble / ancient temple stone with occult reliefs,
- * Gothic arches, deep cracks, and blood or mossy stains.
+ * Composes dark Doom green marble / ancient temple stone with weathered reliefs,
+ * Gothic arches, deep cracks, and dried blood or mossy stains.
  */
 function composeGothicMarble(
   rng: SeededRng,
@@ -580,8 +595,8 @@ function composeGothicMarble(
 
   const stoneRamp = rng.weightedPick([
     { item: 'marble_green' as MaterialRampId, weight: 58 },
-    { item: 'marble_bone' as MaterialRampId, weight: 22 },
-    { item: 'stone_gray' as MaterialRampId, weight: 20 },
+    { item: 'marble_bone' as MaterialRampId, weight: 20 },
+    { item: 'stone_gray' as MaterialRampId, weight: 22 },
   ]);
 
   ops.push({
@@ -590,18 +605,17 @@ function composeGothicMarble(
     mortarRamp: 'metal_dark',
     rows: Math.max(3, Math.round(h / rng.pick([22, 28, 32]))),
     cols: Math.max(2, Math.round(w / rng.pick([28, 36]))),
-    mortarPx: rng.float(1.6, 2.5),
-    veinStrength: rng.float(0.45, 0.9),
-    colorJitter: rng.float(0.14, 0.26),
-    roughness: rng.float(0.42, 0.65),
+    mortarPx: rng.float(1.2, 1.8),
+    veinStrength: rng.float(0.5, 0.92),
+    colorJitter: rng.float(0.14, 0.24),
+    roughness: rng.float(0.68, 0.84),
     seed: rng.nextSeed(),
   });
   parts.push(stoneRamp.replace('_', ' '));
 
-  // Carved bronze or dark iron horizontal frieze
-  if (rng.chance(0.75)) {
+  if (rng.chance(0.7)) {
     const tRamp = rng.pick<MaterialRampId>(['metal_bronze', 'metal_dark', 'marble_bone']);
-    const thick = tall ? 0.075 : 0.11;
+    const thick = tall ? 0.065 : 0.1;
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
@@ -632,16 +646,16 @@ function composeGothicMarble(
       'skull_relief',
     ]);
     tag = style === 'skull_relief' ? 'SKL' : style === 'occult_star' ? 'PNT' : 'CRS';
-    const glows = rng.chance(0.48);
+    const glows = rng.chance(0.22);
     ops.push({
       op: 'emblem_relief',
       cx: 0.5,
       cy: tall ? 0.45 : 0.5,
-      radius: tall ? rng.float(0.32, 0.4) : rng.float(0.3, 0.38),
+      radius: tall ? rng.float(0.3, 0.38) : rng.float(0.28, 0.36),
       style,
       ramp: rng.pick(['marble_bone', 'metal_bronze', stoneRamp]),
-      carved: style !== 'skull_relief' && rng.chance(0.75),
-      glowRamp: glows ? rng.pick(['lava_orange', 'flesh_red', 'slime_green']) : undefined,
+      carved: style !== 'skull_relief' && rng.chance(0.8),
+      glowRamp: glows ? rng.pick(['lava_orange', 'flesh_red']) : undefined,
       seed: rng.nextSeed(),
     });
     parts.push(style.replace('_', ' '));
@@ -651,53 +665,59 @@ function composeGothicMarble(
       op: 'recessed_window',
       cx: 0.5,
       cy: tall ? 0.44 : 0.5,
-      w: rng.float(0.48, 0.62),
-      h: tall ? rng.float(0.42, 0.54) : rng.float(0.54, 0.66),
+      w: rng.float(0.46, 0.58),
+      h: tall ? rng.float(0.4, 0.52) : rng.float(0.52, 0.62),
       shape: 'arch',
       frameRamp: rng.pick(['metal_bronze', 'marble_bone', 'metal_dark']),
       barRamp: 'metal_dark',
       framePx: 3,
       barsX: rng.int(1, 3),
       barsY: rng.int(1, 2),
-      interior: rng.pick(['stained', 'glow_red', 'glow_amber', 'dark_void']),
+      interior: rng.weightedPick([
+        { item: 'dark_void' as const, weight: 62 },
+        { item: 'glow_red' as const, weight: 14 },
+        { item: 'glow_amber' as const, weight: 12 },
+        { item: 'stained' as const, weight: 12 },
+      ]),
       sill: true,
       seed: rng.nextSeed(),
     });
-    parts.push('gothic arch window');
+    parts.push('gothic arch');
   }
 
   ops.push({
     op: 'cracks',
-    density: rng.float(0.85, 1.45),
-    depth: rng.float(0.24, 0.38),
+    density: rng.float(0.95, 1.55),
+    depth: rng.float(0.22, 0.34),
     scaleX: 3,
     scaleY: Math.max(3, Math.round((3 * h) / w)),
     seed: rng.nextSeed(),
   });
 
-  if (rng.chance(0.65)) {
-    const isBlood = rng.chance(0.55);
+  if (rng.chance(0.75)) {
+    const isBlood = rng.chance(0.5);
     ops.push({
       op: 'grime_drips',
       ramp: isBlood ? 'flesh_red' : 'metal_dark',
       origin: isBlood ? 'band' : 'top',
       originY: isBlood ? 0.55 : 0,
-      count: rng.int(7, 15),
-      maxLength: rng.float(0.26, 0.46),
-      opacity: isBlood ? 0.78 : 0.45,
+      count: rng.int(8, 16),
+      maxLength: rng.float(0.24, 0.46),
+      opacity: isBlood ? 0.68 : 0.45,
       emissive: false,
       seed: rng.nextSeed(),
     });
-    if (isBlood) parts.push('blood streaks');
+    if (isBlood) parts.push('dried blood');
   }
 
+  ops.push(finalPhotoGrain(rng, w, h, 0.15));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
   return { ops, tag, summary: parts.join(' + ') };
 }
 
 /**
- * Composes heavy industrial pipework over corrugated or paneled steel (PIPEWAL vibe).
+ * Composes heavy corroded industrial pipework over corrugated or concrete walls (PIPEWAL).
  */
 function composeIndustrialPipe(
   rng: SeededRng,
@@ -715,8 +735,8 @@ function composeIndustrialPipe(
       ramp: rng.pick(['metal_dark', 'metal_steel', 'metal_rust', 'metal_olive']),
       orientation: rng.pick(['vertical', 'horizontal']),
       ribs: rng.pick([8, 12, 16]),
-      depth: rng.float(0.26, 0.4),
-      roughness: 0.48,
+      depth: rng.float(0.24, 0.36),
+      roughness: 0.66,
       seed: rng.nextSeed(),
     });
     parts.push('corrugated steel');
@@ -728,11 +748,11 @@ function composeIndustrialPipe(
       cols: 2,
       rows: Math.max(2, Math.round(h / 32)),
       subdivideChance: 0.45,
-      bevelPx: 1.8,
-      seamPx: 2,
+      bevelPx: 1.5,
+      seamPx: 1,
       panelJitter: 0.14,
       cornerBolts: true,
-      roughness: 0.45,
+      roughness: 0.65,
       seed: rng.nextSeed(),
     });
     parts.push('boiler panels');
@@ -743,14 +763,13 @@ function composeIndustrialPipe(
       panelsX: 2,
       panelsY: Math.max(2, Math.round(h / 48)),
       pitDensity: 0.9,
-      roughness: 0.85,
+      roughness: 0.9,
       seed: rng.nextSeed(),
     });
     parts.push('bunker wall');
   }
 
-  // Optional background cross-brace or vent
-  if (rng.chance(0.5)) {
+  if (rng.chance(0.45)) {
     ops.push({
       op: 'cross_brace',
       cx: 0.5,
@@ -758,14 +777,13 @@ function composeIndustrialPipe(
       w: 0.84,
       h: 0.84,
       ramp: 'metal_dark',
-      thicknessPx: rng.float(3, 4.5),
+      thicknessPx: rng.float(2.8, 4.0),
       rivets: true,
       seed: rng.nextSeed(),
     });
-    parts.push('X-brace');
+    parts.push('steel X-brace');
   }
 
-  // Main pipe bundle (2 to 4 pipes, mixing orientations!)
   const mainOrient = rng.pick<'vertical' | 'horizontal'>(['vertical', 'horizontal']);
   const crossOrient = mainOrient === 'vertical' ? 'horizontal' : 'vertical';
   const pipeRamp1 = rng.pick<MaterialRampId>(['metal_bronze', 'metal_rust', 'metal_steel', 'metal_olive']);
@@ -776,7 +794,7 @@ function composeIndustrialPipe(
       op: 'pipe_run',
       orientation: crossOrient,
       pos: rng.pick([0.24, 0.5, 0.76]),
-      radiusPx: rng.float(3.2, 5.2),
+      radiusPx: rng.float(3.0, 4.8),
       ramp: pipeRamp2,
       ringRamp: 'metal_dark',
       rings: rng.int(2, 4),
@@ -792,22 +810,22 @@ function composeIndustrialPipe(
       op: 'pipe_run',
       orientation: mainOrient,
       pos,
-      radiusPx: rng.float(3.4, 5.6),
+      radiusPx: rng.float(3.2, 5.2),
       ramp: pipeRamp1,
       ringRamp: 'metal_dark',
       rings: rng.int(2, 4),
-      shadowPx: 3,
+      shadowPx: 2,
       seed: rng.nextSeed(),
     });
   }
   parts.push(`${pipeCount}x conduit pipes`);
 
-  if (rng.chance(0.5)) {
+  if (rng.chance(0.32)) {
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
       pos: rng.pick([0.08, 0.92]),
-      thickness: h > w ? 0.065 : 0.11,
+      thickness: h > w ? 0.06 : 0.1,
       ramp: 'metal_dark',
       style: 'hazard',
       hazardRamp: 'hazard_yellow',
@@ -816,15 +834,14 @@ function composeIndustrialPipe(
     });
   }
 
-  // Heavy rust & oil grime
   ops.push({
     op: 'corrosion_stain',
     ramp: 'metal_rust',
-    coverage: rng.float(0.3, 0.52),
+    coverage: rng.float(0.32, 0.54),
     scaleX: 4,
     scaleY: Math.max(4, Math.round((4 * h) / w)),
-    opacity: rng.float(0.45, 0.75),
-    heightOffset: 0.05,
+    opacity: rng.float(0.45, 0.72),
+    heightOffset: 0.03,
     emissive: false,
     seed: rng.nextSeed(),
   });
@@ -833,20 +850,21 @@ function composeIndustrialPipe(
     ramp: 'metal_dark',
     origin: 'random',
     originY: 0,
-    count: rng.int(8, 16),
-    maxLength: rng.float(0.22, 0.42),
-    opacity: 0.45,
+    count: rng.int(10, 18),
+    maxLength: rng.float(0.24, 0.44),
+    opacity: 0.48,
     emissive: false,
     seed: rng.nextSeed(),
   });
-  ops.push(defaultLighting(rng, { bumpStrength: rng.float(2.6, 3.6) }));
+  ops.push(finalPhotoGrain(rng, w, h, 0.15));
+  ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
 
   return { ops, tag: 'PIP', summary: parts.join(' + ') };
 }
 
 /**
- * Composes Hellish biomechanical flesh & restrained demonic walls (SP_FACE / SKINFACE vibe).
+ * Composes grim bio-horror sinewy flesh & rusted iron restraints (SKINFACE / SP_FACE).
  */
 function composeHellFlesh(
   rng: SeededRng,
@@ -856,25 +874,24 @@ function composeHellFlesh(
 ): { ops: TextureOp[]; tag: string; summary: string } {
   const ops: TextureOp[] = [];
   const tall = h > w * 1.25;
-  const parts: string[] = ['organic flesh'];
+  const parts: string[] = ['sinewy flesh'];
 
   ops.push({
     op: 'base_flesh',
     ramp: rng.pick(['flesh_red', 'brick_red']),
-    veinRamp: rng.pick(['lava_orange', 'metal_dark', 'flesh_red']),
+    veinRamp: rng.pick(['metal_dark', 'flesh_red', 'metal_rust']),
     cellsX: Math.max(3, Math.round(w / 18)),
     cellsY: Math.max(3, Math.round(h / 18)),
-    veinStrength: rng.float(0.55, 1.0),
+    veinStrength: rng.float(0.6, 1.0),
     seed: rng.nextSeed(),
   });
 
-  // Iron straps / demonic braces constraining the flesh
-  if (rng.chance(0.78)) {
+  if (rng.chance(0.75)) {
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
-      pos: 0.1,
-      thickness: tall ? 0.08 : 0.12,
+      pos: 0.09,
+      thickness: tall ? 0.075 : 0.11,
       ramp: 'metal_dark',
       style: 'riveted',
       rivetCount: Math.max(4, Math.round(w / 14)),
@@ -883,8 +900,8 @@ function composeHellFlesh(
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
-      pos: 0.9,
-      thickness: tall ? 0.08 : 0.12,
+      pos: 0.91,
+      thickness: tall ? 0.075 : 0.11,
       ramp: 'metal_dark',
       style: 'riveted',
       rivetCount: Math.max(4, Math.round(w / 14)),
@@ -894,54 +911,79 @@ function composeHellFlesh(
   }
 
   let tag = 'FLS';
-  const motif = rng.pick(['skull', 'star', 'grate']);
+  const motif = rng.pick(['skull', 'star', 'grate', 'ribbed']);
   if (motif === 'skull') {
     tag = 'SKL';
     ops.push({
       op: 'emblem_relief',
       cx: 0.5,
       cy: 0.5,
-      radius: 0.34,
+      radius: 0.33,
       style: 'skull_relief',
       ramp: 'marble_bone',
       carved: false,
-      glowRamp: rng.pick(['lava_orange', 'flesh_red', 'slime_green']),
+      glowRamp: rng.chance(0.35) ? 'flesh_red' : undefined,
       seed: rng.nextSeed(),
     });
-    parts.push('glowing skull');
+    parts.push('bone skull relief');
   } else if (motif === 'star') {
     tag = 'SIG';
     ops.push({
       op: 'emblem_relief',
       cx: 0.5,
       cy: 0.5,
-      radius: 0.36,
+      radius: 0.35,
       style: 'occult_star',
       ramp: 'metal_dark',
       carved: true,
-      glowRamp: 'lava_orange',
+      glowRamp: rng.chance(0.45) ? 'lava_orange' : undefined,
       seed: rng.nextSeed(),
     });
-    parts.push('burning sigil');
-  } else {
+    parts.push('carved sigil');
+  } else if (motif === 'grate') {
     tag = 'CGE';
     ops.push({
       op: 'recessed_window',
       cx: 0.5,
       cy: 0.5,
-      w: 0.54,
-      h: tall ? 0.42 : 0.54,
+      w: 0.52,
+      h: tall ? 0.4 : 0.52,
       shape: 'rect',
       frameRamp: 'metal_dark',
       barRamp: 'metal_rust',
       framePx: 3,
       barsX: 3,
       barsY: 2,
-      interior: 'glow_red',
+      interior: rng.pick(['dark_void', 'glow_red']),
       sill: false,
       seed: rng.nextSeed(),
     });
-    parts.push('hell grate');
+    parts.push('rusted cage grate');
+  } else {
+    tag = 'SKN';
+    ops.push({
+      op: 'pipe_run',
+      orientation: 'vertical',
+      pos: 0.2,
+      radiusPx: 3.2,
+      ramp: 'metal_rust',
+      ringRamp: 'metal_dark',
+      rings: 3,
+      shadowPx: 2,
+      seed: rng.nextSeed(),
+    });
+    ops.push({
+      op: 'pipe_run',
+      orientation: 'vertical',
+      pos: 0.8,
+      radiusPx: 3.2,
+      ramp: 'metal_rust',
+      ringRamp: 'metal_dark',
+      rings: 3,
+      shadowPx: 2,
+      seed: rng.nextSeed(),
+    });
+    parts.push('bio-conduits');
   }
 
   ops.push({
@@ -950,19 +992,20 @@ function composeHellFlesh(
     origin: 'random',
     originY: 0,
     count: rng.int(10, 18),
-    maxLength: rng.float(0.25, 0.45),
-    opacity: 0.72,
+    maxLength: rng.float(0.24, 0.44),
+    opacity: 0.65,
     emissive: false,
     seed: rng.nextSeed(),
   });
-  ops.push(defaultLighting(rng, { bumpStrength: rng.float(2.8, 3.8), contrast: 1.2 }));
+  ops.push(finalPhotoGrain(rng, w, h, 0.16));
+  ops.push(defaultLighting(rng, { bumpStrength: rng.float(1.6, 2.3) }));
   ops.push(defaultQuantize(rng, palette));
 
   return { ops, tag, summary: parts.join(' + ') };
 }
 
 /**
- * Composes brutalist military bunker concrete walls (CEMENT / GRAY7 vibe).
+ * Composes brutalist military bunker concrete walls (CEMENT / GRAY7).
  */
 function composeBunkerConcrete(
   rng: SeededRng,
@@ -979,25 +1022,25 @@ function composeBunkerConcrete(
     ramp: rng.pick(['stone_gray', 'stone_warm', 'metal_tan']),
     panelsX: Math.max(1, Math.round(w / 48)),
     panelsY: Math.max(2, Math.round(h / 42)),
-    pitDensity: rng.float(0.7, 1.3),
-    roughness: 0.88,
+    pitDensity: rng.float(0.8, 1.35),
+    roughness: 0.92,
     seed: rng.nextSeed(),
   });
 
-  // Heavy structural reinforcement
-  if (rng.chance(0.7)) {
+  if (rng.chance(0.68)) {
+    const isHazard = rng.chance(0.3);
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
-      pos: tall ? 0.86 : 0.84,
-      thickness: tall ? 0.09 : 0.14,
+      pos: tall ? 0.87 : 0.85,
+      thickness: tall ? 0.08 : 0.12,
       ramp: 'metal_dark',
-      style: rng.pick(['hazard', 'riveted']),
+      style: isHazard ? 'hazard' : 'riveted',
       hazardRamp: 'hazard_yellow',
-      rivetCount: Math.max(4, Math.round(w / 14)),
+      rivetCount: isHazard ? 0 : Math.max(4, Math.round(w / 14)),
       seed: rng.nextSeed(),
     });
-    parts.push('bunker trim');
+    parts.push(isHazard ? 'faded hazard trim' : 'bunker steel trim');
   }
 
   let tag = 'BNK';
@@ -1008,19 +1051,23 @@ function composeBunkerConcrete(
       op: 'recessed_window',
       cx: 0.5,
       cy: tall ? 0.34 : 0.42,
-      w: rng.float(0.62, 0.78),
-      h: tall ? rng.float(0.22, 0.3) : rng.float(0.32, 0.44),
+      w: rng.float(0.6, 0.76),
+      h: tall ? rng.float(0.2, 0.28) : rng.float(0.3, 0.42),
       shape: 'rect',
       frameRamp: 'metal_dark',
       barRamp: 'metal_steel',
-      framePx: 3,
+      framePx: 2,
       barsX: rng.int(3, 5),
       barsY: 1,
-      interior: rng.pick(['dark_void', 'glow_amber', 'glow_blue']),
+      interior: rng.weightedPick([
+        { item: 'dark_void' as const, weight: 72 },
+        { item: 'glow_amber' as const, weight: 16 },
+        { item: 'glow_blue' as const, weight: 12 },
+      ]),
       sill: true,
       seed: rng.nextSeed(),
     });
-    parts.push('bunker slit window');
+    parts.push('bunker slit');
   } else if (feature === 'vent_brace') {
     tag = 'VNT';
     ops.push({
@@ -1030,7 +1077,7 @@ function composeBunkerConcrete(
       w: 0.76,
       h: tall ? 0.52 : 0.62,
       ramp: rng.pick(['metal_rust', 'metal_dark']),
-      thicknessPx: 3.5,
+      thicknessPx: 3.2,
       rivets: true,
       seed: rng.nextSeed(),
     });
@@ -1053,12 +1100,12 @@ function composeBunkerConcrete(
       op: 'light_fixture',
       cx: 0.5,
       cy: tall ? 0.24 : 0.3,
-      w: 0.52,
-      h: tall ? 0.1 : 0.16,
+      w: 0.48,
+      h: tall ? 0.09 : 0.14,
       frameRamp: 'metal_dark',
       glowRamp: rng.pick(['lava_orange', 'hazard_yellow', 'tech_blue']),
       caged: true,
-      intensity: 1.0,
+      intensity: 0.8,
       seed: rng.nextSeed(),
     });
     ops.push({
@@ -1067,17 +1114,17 @@ function composeBunkerConcrete(
       cy: tall ? 0.56 : 0.6,
       radius: 0.22,
       style: rng.pick(['hazard_diamond', 'tech_chevron']),
-      ramp: 'hazard_yellow',
+      ramp: rng.pick(['metal_steel', 'hazard_yellow']),
       carved: false,
       seed: rng.nextSeed(),
     });
-    parts.push('caged lamp + stencil');
+    parts.push('caged lamp + worn stencil');
   }
 
   ops.push({
     op: 'cracks',
-    density: rng.float(0.9, 1.5),
-    depth: rng.float(0.24, 0.38),
+    density: rng.float(0.95, 1.55),
+    depth: rng.float(0.22, 0.34),
     scaleX: 3,
     scaleY: Math.max(3, Math.round((3 * h) / w)),
     seed: rng.nextSeed(),
@@ -1087,12 +1134,13 @@ function composeBunkerConcrete(
     ramp: rng.pick(['metal_dark', 'metal_rust']),
     origin: 'top',
     originY: 0,
-    count: rng.int(10, 20),
-    maxLength: rng.float(0.26, 0.52),
-    opacity: rng.float(0.35, 0.6),
+    count: rng.int(12, 22),
+    maxLength: rng.float(0.28, 0.54),
+    opacity: rng.float(0.36, 0.6),
     emissive: false,
     seed: rng.nextSeed(),
   });
+  ops.push(finalPhotoGrain(rng, w, h, 0.16));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
 
@@ -1119,24 +1167,25 @@ function composeRustCatwalk(
     style,
     cellsX: style === 'diamond_plate' ? Math.max(6, Math.round(w / 10)) : Math.max(3, Math.round(w / 18)),
     cellsY: style === 'diamond_plate' ? Math.max(6, Math.round(h / 10)) : Math.max(3, Math.round(h / 18)),
-    roughness: 0.42,
+    roughness: 0.64,
     seed: rng.nextSeed(),
   });
 
   if (rng.chance(0.75)) {
     const orient = rng.pick<'horizontal' | 'vertical'>(['horizontal', 'vertical']);
+    const isHazard = rng.chance(0.28);
     ops.push({
       op: 'trim_band',
       orientation: orient,
       pos: 0.5,
-      thickness: 0.14,
+      thickness: 0.12,
       ramp: rng.pick(['metal_dark', 'metal_bronze']),
-      style: rng.pick(['riveted', 'hazard']),
+      style: isHazard ? 'hazard' : 'riveted',
       hazardRamp: 'hazard_yellow',
-      rivetCount: Math.max(4, Math.round(Math.max(w, h) / 14)),
+      rivetCount: isHazard ? 0 : Math.max(4, Math.round(Math.max(w, h) / 14)),
       seed: rng.nextSeed(),
     });
-    parts.push('riveted spine');
+    parts.push(isHazard ? 'worn hazard spine' : 'riveted spine');
   }
 
   if (rng.chance(0.55)) {
@@ -1144,8 +1193,8 @@ function composeRustCatwalk(
       op: 'vent_grate',
       cx: 0.5,
       cy: h > w ? 0.28 : 0.5,
-      w: 0.5,
-      h: h > w ? 0.24 : 0.46,
+      w: 0.48,
+      h: h > w ? 0.24 : 0.44,
       frameRamp: 'metal_dark',
       slatRamp: 'metal_steel',
       style: 'mesh',
@@ -1160,7 +1209,7 @@ function composeRustCatwalk(
       pos: 0.12,
       count: Math.max(4, Math.round(w / 12)),
       ramp: 'metal_steel',
-      radiusPx: 1.5,
+      radiusPx: 1.3,
       seed: rng.nextSeed(),
     });
     ops.push({
@@ -1169,7 +1218,7 @@ function composeRustCatwalk(
       pos: 0.88,
       count: Math.max(4, Math.round(w / 12)),
       ramp: 'metal_steel',
-      radiusPx: 1.5,
+      radiusPx: 1.3,
       seed: rng.nextSeed(),
     });
   }
@@ -1180,8 +1229,8 @@ function composeRustCatwalk(
     coverage: rng.float(0.32, 0.56),
     scaleX: 4,
     scaleY: Math.max(4, Math.round((4 * h) / w)),
-    opacity: rng.float(0.45, 0.78),
-    heightOffset: 0.04,
+    opacity: rng.float(0.45, 0.72),
+    heightOffset: 0.03,
     emissive: false,
     seed: rng.nextSeed(),
   });
@@ -1189,17 +1238,18 @@ function composeRustCatwalk(
     op: 'scratches',
     count: rng.int(14, 28),
     lengthPx: rng.float(6, 15),
-    intensity: 0.48,
+    intensity: 0.42,
     seed: rng.nextSeed(),
   });
-  ops.push(defaultLighting(rng, { bumpStrength: 3.1 }));
+  ops.push(finalPhotoGrain(rng, w, h, 0.14));
+  ops.push(defaultLighting(rng, { bumpStrength: 2.0 }));
   ops.push(defaultQuantize(rng, palette));
 
   return { ops, tag: 'PLT', summary: parts.join(' + ') };
 }
 
 /**
- * Composes iron-bound dark wood walls & crypt doors (WOODMET / WOOD5 vibe).
+ * Composes iron-bound dark wood walls & crypt doors (WOODMET / WOOD5).
  */
 function composeWoodCrypt(
   rng: SeededRng,
@@ -1209,7 +1259,7 @@ function composeWoodCrypt(
 ): { ops: TextureOp[]; tag: string; summary: string } {
   const ops: TextureOp[] = [];
   const tall = h > w * 1.25;
-  const parts: string[] = ['timber planks'];
+  const parts: string[] = ['dark timber'];
 
   ops.push({
     op: 'base_wood_planks',
@@ -1219,12 +1269,11 @@ function composeWoodCrypt(
       { item: 'horizontal' as const, weight: 30 },
     ]),
     planks: Math.max(4, Math.round(w / rng.pick([10, 14, 16]))),
-    grainStrength: rng.float(0.6, 1.0),
+    grainStrength: rng.float(0.65, 1.0),
     knots: rng.int(2, 6),
     seed: rng.nextSeed(),
   });
 
-  // Heavy iron strapping with rivets
   const strapRamp = rng.pick<MaterialRampId>(['metal_dark', 'metal_rust', 'metal_bronze']);
   const bandPositions = tall ? [0.14, 0.86] : [0.18, 0.82];
   for (const pos of bandPositions) {
@@ -1232,7 +1281,7 @@ function composeWoodCrypt(
       op: 'trim_band',
       orientation: 'horizontal',
       pos,
-      thickness: tall ? 0.08 : 0.12,
+      thickness: tall ? 0.07 : 0.11,
       ramp: strapRamp,
       style: 'riveted',
       rivetCount: Math.max(4, Math.round(w / 14)),
@@ -1249,19 +1298,23 @@ function composeWoodCrypt(
       op: 'recessed_window',
       cx: 0.5,
       cy: tall ? 0.46 : 0.5,
-      w: rng.float(0.46, 0.58),
-      h: tall ? rng.float(0.32, 0.42) : rng.float(0.44, 0.54),
+      w: rng.float(0.44, 0.56),
+      h: tall ? rng.float(0.3, 0.4) : rng.float(0.42, 0.52),
       shape: rng.pick(['rect', 'arch']),
       frameRamp: strapRamp,
       barRamp: 'metal_dark',
       framePx: 3,
       barsX: rng.int(2, 3),
       barsY: rng.int(1, 2),
-      interior: rng.pick(['glow_amber', 'dark_void', 'glow_red']),
+      interior: rng.weightedPick([
+        { item: 'dark_void' as const, weight: 65 },
+        { item: 'glow_amber' as const, weight: 22 },
+        { item: 'glow_red' as const, weight: 13 },
+      ]),
       sill: true,
       seed: rng.nextSeed(),
     });
-    parts.push('barred spy-window');
+    parts.push('barred window');
   } else if (centerFeature === 'brace') {
     tag = 'BRC';
     ops.push({
@@ -1271,7 +1324,7 @@ function composeWoodCrypt(
       w: 0.82,
       h: tall ? 0.64 : 0.6,
       ramp: strapRamp,
-      thicknessPx: 4,
+      thicknessPx: 3.4,
       rivets: true,
       seed: rng.nextSeed(),
     });
@@ -1286,7 +1339,7 @@ function composeWoodCrypt(
       style: rng.pick(['gothic_cross', 'skull_relief', 'occult_star']),
       ramp: rng.pick(['metal_bronze', 'marble_bone']),
       carved: false,
-      glowRamp: rng.chance(0.4) ? 'lava_orange' : undefined,
+      glowRamp: rng.chance(0.18) ? 'lava_orange' : undefined,
       seed: rng.nextSeed(),
     });
     parts.push('iron crest');
@@ -1297,12 +1350,13 @@ function composeWoodCrypt(
     ramp: rng.pick(['metal_dark', 'metal_rust']),
     origin: 'top',
     originY: 0,
-    count: rng.int(6, 12),
-    maxLength: 0.3,
-    opacity: 0.42,
+    count: rng.int(8, 14),
+    maxLength: 0.34,
+    opacity: 0.44,
     emissive: false,
     seed: rng.nextSeed(),
   });
+  ops.push(finalPhotoGrain(rng, w, h, 0.15));
   ops.push(defaultLighting(rng));
   ops.push(defaultQuantize(rng, palette));
 
@@ -1310,7 +1364,7 @@ function composeWoodCrypt(
 }
 
 /**
- * Composes radioactive sewer / toxic processing walls (SLADWALL / NUKAGE vibe).
+ * Composes grim radioactive sewer / toxic processing walls (SLADWALL / NUKAGE).
  */
 function composeNukageSewer(
   rng: SeededRng,
@@ -1331,12 +1385,12 @@ function composeNukageSewer(
       rows: Math.max(4, Math.round(h / 14 / 2) * 2),
       cols: Math.max(2, Math.round(w / 20)),
       stagger: 0.5,
-      mortarPx: 1.8,
-      bevelPx: 1.8,
-      colorJitter: 0.22,
-      heightJitter: 0.1,
-      chipStrength: 0.65,
-      roughness: 0.8,
+      mortarPx: 1.3,
+      bevelPx: 1.3,
+      colorJitter: 0.2,
+      heightJitter: 0.08,
+      chipStrength: 0.7,
+      roughness: 0.88,
       seed: rng.nextSeed(),
     });
     parts.push('damp masonry');
@@ -1348,11 +1402,11 @@ function composeNukageSewer(
       cols: 2,
       rows: Math.max(2, Math.round(h / 32)),
       subdivideChance: 0.55,
-      bevelPx: 2,
-      seamPx: 2,
+      bevelPx: 1.5,
+      seamPx: 1,
       panelJitter: 0.14,
       cornerBolts: true,
-      roughness: 0.52,
+      roughness: 0.68,
       seed: rng.nextSeed(),
     });
     parts.push('SLAD olive panels');
@@ -1363,27 +1417,29 @@ function composeNukageSewer(
       panelsX: 2,
       panelsY: Math.max(2, Math.round(h / 42)),
       pitDensity: 1.2,
-      roughness: 0.88,
+      roughness: 0.92,
       seed: rng.nextSeed(),
     });
     parts.push('sewer concrete');
   }
 
-  // Drainage grate or toxic glowing sluice window
-  if (rng.chance(0.6)) {
+  if (rng.chance(0.55)) {
     ops.push({
       op: 'recessed_window',
       cx: 0.5,
       cy: tall ? 0.36 : 0.44,
-      w: rng.float(0.5, 0.66),
-      h: tall ? rng.float(0.28, 0.36) : rng.float(0.42, 0.52),
+      w: rng.float(0.48, 0.62),
+      h: tall ? rng.float(0.26, 0.34) : rng.float(0.4, 0.5),
       shape: rng.pick(['rect', 'arch']),
       frameRamp: 'metal_rust',
       barRamp: 'metal_dark',
       framePx: 3,
       barsX: rng.int(3, 4),
       barsY: 1,
-      interior: 'glow_green',
+      interior: rng.weightedPick([
+        { item: 'glow_green' as const, weight: 65 },
+        { item: 'dark_void' as const, weight: 35 },
+      ]),
       sill: true,
       seed: rng.nextSeed(),
     });
@@ -1393,7 +1449,7 @@ function composeNukageSewer(
       op: 'vent_grate',
       cx: 0.5,
       cy: tall ? 0.32 : 0.4,
-      w: 0.58,
+      w: 0.56,
       h: tall ? 0.22 : 0.34,
       frameRamp: 'metal_rust',
       slatRamp: 'metal_dark',
@@ -1405,7 +1461,7 @@ function composeNukageSewer(
       op: 'pipe_run',
       orientation: 'horizontal',
       pos: tall ? 0.64 : 0.72,
-      radiusPx: 4,
+      radiusPx: 3.6,
       ramp: 'metal_rust',
       ringRamp: 'metal_dark',
       rings: 2,
@@ -1415,37 +1471,48 @@ function composeNukageSewer(
     parts.push('sewer drain + pipe');
   }
 
-  // Glowing radioactive slime drips & stains!
+  // Subtler toxic seepage & damp grime
   ops.push({
     op: 'grime_drips',
     ramp: 'slime_green',
     origin: 'band',
     originY: tall ? 0.52 : 0.64,
-    count: rng.int(10, 18),
-    maxLength: rng.float(0.3, 0.52),
-    opacity: 0.85,
+    count: rng.int(8, 14),
+    maxLength: rng.float(0.24, 0.44),
+    opacity: 0.62,
     emissive: true,
     seed: rng.nextSeed(),
   });
   ops.push({
     op: 'corrosion_stain',
     ramp: 'slime_green',
-    coverage: rng.float(0.18, 0.34),
+    coverage: rng.float(0.16, 0.28),
     scaleX: 4,
     scaleY: Math.max(4, Math.round((4 * h) / w)),
-    opacity: 0.52,
-    heightOffset: 0.03,
+    opacity: 0.38,
+    heightOffset: 0.02,
     emissive: true,
     seed: rng.nextSeed(),
   });
-  parts.push('glowing nukage');
+  ops.push({
+    op: 'grime_drips',
+    ramp: 'metal_dark',
+    origin: 'top',
+    originY: 0,
+    count: rng.int(8, 14),
+    maxLength: 0.38,
+    opacity: 0.45,
+    emissive: false,
+    seed: rng.nextSeed(),
+  });
+  parts.push('toxic seepage');
 
-  if (rng.chance(0.5)) {
+  if (rng.chance(0.32)) {
     ops.push({
       op: 'trim_band',
       orientation: 'horizontal',
       pos: 0.08,
-      thickness: tall ? 0.07 : 0.11,
+      thickness: tall ? 0.06 : 0.1,
       ramp: 'metal_dark',
       style: 'hazard',
       hazardRamp: 'hazard_yellow',
@@ -1454,7 +1521,8 @@ function composeNukageSewer(
     });
   }
 
-  ops.push(defaultLighting(rng, { bloomStrength: 0.75 }));
+  ops.push(finalPhotoGrain(rng, w, h, 0.16));
+  ops.push(defaultLighting(rng, { bloomStrength: 0.42 }));
   ops.push(defaultQuantize(rng, palette));
 
   return { ops, tag: 'NUK', summary: parts.join(' + ') };
